@@ -59,6 +59,20 @@ printf '#!/bin/sh\nexit 101\n' > "$CHROOT/usr/sbin/policy-rc.d"; chmod +x "$CHRO
 PACKAGES="$(pkgs "$ROOT_DIR/config/packages-base.list")"
 [[ $VARIANT == desktop ]] && PACKAGES+=" $(pkgs "$ROOT_DIR/config/packages-desktop.list")"
 
+if [[ $VARIANT == desktop ]]; then
+  # Ubuntu's own "firefox" package only installs the Snap, which doesn't work
+  # well on a live USB. Use the Ubuntu Mozilla Team archive (regular .deb) instead.
+  log "Adding Mozilla Team archive for Firefox"
+  MOZ_KEY=0AB215679C571D1C8325275B9BDB3D89CE49EC21
+  curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$MOZ_KEY" \
+    | gpg --dearmor > "$CHROOT/usr/share/keyrings/mozillateam.gpg"
+  echo "deb [signed-by=/usr/share/keyrings/mozillateam.gpg] http://ppa.launchpad.net/mozillateam/ppa/ubuntu $UBUNTU_SUITE main" \
+    > "$CHROOT/etc/apt/sources.list.d/mozillateam.list"
+  printf 'Package: firefox*\nPin: release o=LP-PPA-mozillateam\nPin-Priority: 1001\n' \
+    > "$CHROOT/etc/apt/preferences.d/mozillateam-firefox"
+  PACKAGES+=" firefox"
+fi
+
 # ---------------------------------------------------------------- 2. packages
 log "Installing packages ($VARIANT)"
 chroot "$CHROOT" /bin/bash -e <<EOF
@@ -107,6 +121,9 @@ if [[ $VARIANT == desktop ]]; then
     "$LIVE_USER" > "$CHROOT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf"
   printf '[greeter]\nbackground=#1d2b3a\nindicators=~host;~spacer;~clock;~spacer;~power\n' \
     > "$CHROOT/etc/lightdm/lightdm-gtk-greeter.conf"
+  # Make Firefox the default web browser in XFCE (file comes from xfce4-helpers).
+  sed -i 's/^WebBrowser=.*/WebBrowser=firefox/' "$CHROOT/etc/xdg/xfce4/helpers.rc"
+  grep -q '^WebBrowser=' "$CHROOT/etc/xdg/xfce4/helpers.rc" || echo 'WebBrowser=firefox' >> "$CHROOT/etc/xdg/xfce4/helpers.rc"
   chroot "$CHROOT" groupadd -f -r autologin
   chroot "$CHROOT" usermod -aG autologin "$LIVE_USER"
 fi

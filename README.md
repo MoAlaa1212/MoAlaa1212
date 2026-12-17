@@ -18,7 +18,7 @@ Wi-Fi, NVMe/SATA/USB storage.
 ## Two editions
 
 - **console**: a small text-mode system with networking (`nmtui` for Wi-Fi), disk tools and rescue tools.
-- **desktop**: XFCE graphical desktop with a file manager, terminal, text editor, audio, and Arabic and emoji fonts.
+- **desktop**: XFCE graphical desktop with the Firefox web browser, a file manager, terminal, text editor, audio, and Arabic and emoji fonts.
 
 ## Getting the ISO
 
