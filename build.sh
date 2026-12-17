@@ -3,6 +3,7 @@
 #
 #   sudo ./build.sh            # console-only image (small, fast)
 #   sudo ./build.sh --desktop  # XFCE graphical desktop image
+#   add --iso-only to only redo the boot menu and ISO from the last build
 #
 # Output: out/<os_id>-<version>-<variant>-amd64.iso
 set -euo pipefail
@@ -11,8 +12,14 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=config/os.conf
 source "$ROOT_DIR/config/os.conf"
 
-VARIANT="console"
-[[ "${1:-}" == "--desktop" ]] && VARIANT="desktop"
+VARIANT="console"; ISO_ONLY=""
+for arg in "$@"; do
+  case "$arg" in
+    --desktop)  VARIANT="desktop" ;;
+    --iso-only) ISO_ONLY=1 ;;
+    *) echo "Unknown option: $arg"; exit 1 ;;
+  esac
+done
 
 WORK="$ROOT_DIR/work"
 CHROOT="$WORK/chroot"
@@ -23,7 +30,7 @@ ISO="$OUT/${OS_ID}-${OS_VERSION}-${VARIANT}-amd64.iso"
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
 [[ $EUID -eq 0 ]] || { echo "Run as root (sudo ./build.sh)"; exit 1; }
-for t in debootstrap mksquashfs grub-mkrescue xorriso mformat; do
+for t in debootstrap mksquashfs grub-mkimage grub-mkstandalone xorriso mkfs.vfat mcopy; do
   command -v "$t" >/dev/null || { echo "Missing tool: $t (see README: install dependencies)"; exit 1; }
 done
 
@@ -36,6 +43,7 @@ trap umount_chroot EXIT
 
 pkgs() { grep -vE '^\s*(#|$)' "$1" | tr '\n' ' '; }
 
+if [[ -z $ISO_ONLY ]]; then
 # ---------------------------------------------------------------- 1. rootfs
 umount_chroot
 rm -rf "$WORK"
@@ -138,6 +146,10 @@ cp "$(ls -1 "$CHROOT"/boot/vmlinuz-* | sort -V | tail -1)" "$IMAGE/casper/vmlinu
 cp "$(ls -1 "$CHROOT"/boot/initrd.img-* | sort -V | tail -1)" "$IMAGE/casper/initrd"
 mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -comp xz -noappend -e boot
 du -sx --block-size=1 "$CHROOT" | cut -f1 > "$IMAGE/casper/filesystem.size"
+else
+  [[ -f "$IMAGE/casper/filesystem.squashfs" ]] || { echo "--iso-only needs a previous full build in work/"; exit 1; }
+  log "Reusing root filesystem from the last build"
+fi
 
 mkdir -p "$IMAGE/.disk" "$IMAGE/boot/grub"
 echo "$OS_NAME $OS_VERSION ($VARIANT) amd64" > "$IMAGE/.disk/info"
@@ -154,12 +166,18 @@ set timeout=5
 set menu_color_normal=white/black
 set menu_color_highlight=black/light-cyan
 
-menuentry "Start $OS_NAME" {
-  linux  /casper/vmlinuz boot=casper quiet splash ---
+# "persistent": on a USB stick, casper creates a partition labelled "writable"
+# in the free space after the OS on first boot and keeps all changes there.
+menuentry "Start $OS_NAME (saves your files and settings)" {
+  linux  /casper/vmlinuz boot=casper persistent quiet splash ---
+  initrd /casper/initrd
+}
+menuentry "Start $OS_NAME (fresh session, nothing saved)" {
+  linux  /casper/vmlinuz boot=casper nopersistent quiet splash ---
   initrd /casper/initrd
 }
 menuentry "Start $OS_NAME (safe graphics)" {
-  linux  /casper/vmlinuz boot=casper nomodeset ---
+  linux  /casper/vmlinuz boot=casper persistent nomodeset ---
   initrd /casper/initrd
 }
 menuentry "Start $OS_NAME (load into RAM, then USB can be removed)" {
@@ -167,17 +185,43 @@ menuentry "Start $OS_NAME (load into RAM, then USB can be removed)" {
   initrd /casper/initrd
 }
 menuentry "Start $OS_NAME (text console, serial)" {
-  linux  /casper/vmlinuz boot=casper console=tty0 console=ttyS0,115200 ---
+  linux  /casper/vmlinuz boot=casper persistent console=tty0 console=ttyS0,115200 ---
   initrd /casper/initrd
 }
 EOF
 
+# ---------------------------------------------------------------- 5. ISO
+# Same layout as Ubuntu's own ISOs: the ISO filesystem is partition 1 and the
+# UEFI boot files are an appended partition 2. That leaves the free space on a
+# USB stick usable for the "writable" persistence partition.
+log "Creating hybrid ISO (BIOS + UEFI, writable to USB)"
+GRUBTMP="$WORK/grub"; rm -rf "$GRUBTMP"; mkdir -p "$GRUBTMP" "$IMAGE/boot/grub/i386-pc"
+
+# Legacy BIOS: El Torito boot image plus GRUB modules on the ISO.
+cp /usr/lib/grub/i386-pc/*.mod /usr/lib/grub/i386-pc/*.lst "$IMAGE/boot/grub/i386-pc/"
+grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$IMAGE/boot/grub/i386-pc/eltorito.img" \
+  biosdisk iso9660 part_msdos part_gpt normal search configfile
+
+# UEFI: a standalone GRUB (all modules built in) that hands over to the ISO's grub.cfg.
+printf 'search --set=root --file /%s.marker\nconfigfile ($root)/boot/grub/grub.cfg\n' "$OS_ID" > "$GRUBTMP/embedded.cfg"
+grub-mkstandalone -O x86_64-efi -o "$GRUBTMP/BOOTX64.EFI" "boot/grub/grub.cfg=$GRUBTMP/embedded.cfg"
+mkfs.vfat -n EFIBOOT -C "$GRUBTMP/efi.img" 10240 >/dev/null
+mmd -i "$GRUBTMP/efi.img" ::/EFI ::/EFI/BOOT
+mcopy -i "$GRUBTMP/efi.img" "$GRUBTMP/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+
 # Checksums let the live system verify the USB stick at boot (casper-md5check).
 ( cd "$IMAGE" && find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum > md5sum.txt )
 
-# ---------------------------------------------------------------- 5. ISO
-log "Creating hybrid ISO (BIOS + UEFI, writable to USB)"
-grub-mkrescue -o "$ISO" "$IMAGE" -- -volid "${OS_ID^^}_${OS_VERSION//./}"
+rm -f "$ISO"
+xorriso -as mkisofs -r -J -joliet-long -V "${OS_ID^^}_${OS_VERSION//./}" -o "$ISO" \
+  --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+  -partition_offset 16 --mbr-force-bootable \
+  -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$GRUBTMP/efi.img" \
+  -appended_part_as_gpt -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
+  -c /boot.catalog \
+  -b /boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+  -eltorito-alt-boot -e '--interval:appended_partition_2:::' -no-emul-boot \
+  "$IMAGE"
 ( cd "$OUT" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256" )
 
 log "Done: $ISO ($(du -h "$ISO" | cut -f1))"
