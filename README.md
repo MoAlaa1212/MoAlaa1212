@@ -13,6 +13,8 @@ Wi-Fi, NVMe/SATA/USB storage.
 | ARM devices (Raspberry Pi, Apple M-series, phones) | ❌ Not supported. They need a separate ARM build |
 | Secure Boot | Turn Secure Boot **off** in the firmware settings (the GRUB used here is unsigned) |
 
+![NovaOS desktop edition](docs/desktop.png)
+
 ## Two editions
 
 - **console**: a small text-mode system with networking (`nmtui` for Wi-Fi), disk tools and rescue tools.

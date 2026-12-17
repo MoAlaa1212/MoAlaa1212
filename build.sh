@@ -86,8 +86,8 @@ UBUNTU_CODENAME=$UBUNTU_SUITE
 EOF
 echo "$OS_NAME $OS_VERSION \\n \\l" > "$CHROOT/etc/issue"
 # Live session user (created automatically at boot by casper, no password).
-printf 'export USERNAME="%s"\nexport USERFULLNAME="%s live user"\nexport HOST="%s"\nexport BUILD_SYSTEM="Ubuntu"\n' \
-  "$LIVE_USER" "$OS_NAME" "$HOSTNAME" > "$CHROOT/etc/casper.conf"
+printf 'export USERNAME="%s"\nexport USERFULLNAME="%s live user"\nexport HOST="%s"\nexport BUILD_SYSTEM="Ubuntu"\nexport FLAVOUR="%s"\n' \
+  "$LIVE_USER" "$OS_NAME" "$HOSTNAME" "$OS_NAME" > "$CHROOT/etc/casper.conf"
 
 # Create the live user now (no password, passwordless sudo) instead of at boot.
 chroot "$CHROOT" /bin/bash -e <<EOF
@@ -99,6 +99,17 @@ passwd -d "$LIVE_USER"
 echo "$LIVE_USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/live-user
 chmod 440 /etc/sudoers.d/live-user
 EOF
+
+if [[ $VARIANT == desktop ]]; then
+  # Log straight into the XFCE desktop; keep a tidy greeter for when the user logs out.
+  mkdir -p "$CHROOT/etc/lightdm/lightdm.conf.d"
+  printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nautologin-session=xfce\nuser-session=xfce\n' \
+    "$LIVE_USER" > "$CHROOT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf"
+  printf '[greeter]\nbackground=#1d2b3a\nindicators=~host;~spacer;~clock;~spacer;~power\n' \
+    > "$CHROOT/etc/lightdm/lightdm-gtk-greeter.conf"
+  chroot "$CHROOT" groupadd -f -r autologin
+  chroot "$CHROOT" usermod -aG autologin "$LIVE_USER"
+fi
 
 chroot "$CHROOT" update-initramfs -u -k all
 rm -f "$CHROOT/usr/sbin/policy-rc.d"
