@@ -1,0 +1,27 @@
+name: Build ISO
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        variant: [console, desktop]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools dosfstools
+      - name: Build ${{ matrix.variant }} ISO
+        run: |
+          if [ "${{ matrix.variant }}" = desktop ]; then sudo ./build.sh --desktop; else sudo ./build.sh; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iso-${{ matrix.variant }}
+          path: out/*
+          compression-level: 0

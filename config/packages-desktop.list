@@ -1,0 +1,17 @@
+# Desktop extras (installed only with --desktop)
+xorg
+xfce4
+xfce4-terminal
+xfce4-goodies
+lightdm
+lightdm-gtk-greeter
+network-manager-gnome
+pulseaudio
+pavucontrol
+mousepad
+thunar-archive-plugin
+file-roller
+ristretto
+fonts-noto-core
+fonts-noto-color-emoji
+fonts-arabeyes

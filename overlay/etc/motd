@@ -1,0 +1,7 @@
+
+  Welcome to __OS_NAME__ __OS_VERSION__ (live from USB)
+
+  * Connect to Wi-Fi:  nmtui
+  * Hardware info:     lshw -short
+  * Become root:       sudo -i
+
