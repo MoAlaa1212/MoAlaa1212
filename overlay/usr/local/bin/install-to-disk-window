@@ -1,0 +1,14 @@
+#!/bin/sh
+# Started by the desktop "Install" launcher inside a terminal window.
+# Runs the installer as root and keeps the window open at the end.
+sleep 1   # let the terminal window finish sizing itself
+sudo /usr/local/sbin/install-to-disk
+rc=$?
+echo
+if [ $rc -eq 0 ]; then
+  echo "Finished. You can close this window."
+else
+  echo "The installer stopped (code $rc). Details: /var/log/install-to-disk.log"
+fi
+printf 'Press Enter to close this window. '
+read _

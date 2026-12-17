@@ -15,3 +15,7 @@ ristretto
 fonts-noto-core
 fonts-noto-color-emoji
 fonts-arabeyes
+gvfs
+udisks2
+greybird-gtk-theme
+elementary-xfce-icon-theme

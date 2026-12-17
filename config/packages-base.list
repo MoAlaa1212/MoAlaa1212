@@ -30,3 +30,8 @@ ntfs-3g
 exfatprogs
 e2fsprogs
 efibootmgr
+whiptail
+squashfs-tools
+grub-pc-bin
+grub-efi-amd64-bin
+grub2-common

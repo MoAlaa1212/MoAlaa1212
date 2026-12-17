@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Install the running live system onto an internal disk.
+#
+# Interactive:      sudo install-to-disk
+# Non-interactive:  sudo install-to-disk --disk /dev/sda --user alice --password 'secret' \
+#                        [--fullname "Alice"] [--hostname mypc] [--timezone Africa/Cairo] --yes
+#
+# The whole disk is erased and laid out as GPT:
+#   1  1 MiB    BIOS boot (lets GRUB boot on legacy BIOS computers)
+#   2  512 MiB  EFI system partition (UEFI computers)
+#   3  rest     ext4 root filesystem
+# GRUB is installed for both BIOS and UEFI, so the disk boots on either.
+set -euo pipefail
+[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+
+. /etc/os-release
+OS="${NAME:-Linux}"
+SQUASHFS=/cdrom/casper/filesystem.squashfs
+TARGET=/mnt/install-target
+LIVE_USER="$(. /etc/casper.conf 2>/dev/null; echo "${USERNAME:-}")"
+
+DISK="" NEWUSER="" PASSWORD="" FULLNAME="" NEWHOST="" TZONE="" YES="" EXTRA_ARGS=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --disk) DISK="$2"; shift ;;
+    --user) NEWUSER="$2"; shift ;;
+    --password) PASSWORD="$2"; shift ;;
+    --fullname) FULLNAME="$2"; shift ;;
+    --hostname) NEWHOST="$2"; shift ;;
+    --timezone) TZONE="$2"; shift ;;
+    --kernel-args) EXTRA_ARGS="$2"; shift ;;   # advanced: extra kernel command line
+    --yes) YES=1 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1"; exit 1 ;;
+  esac
+  shift
+done
+
+LOG=/var/log/install-to-disk.log
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+die() { echo "ERROR: $*" >&2; log "ERROR: $*"; exit 1; }
+step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; log "$*"; }
+ui() {
+  local rc=0
+  whiptail --title "Install $OS" "$@" 3>&1 1>&2 2>&3 || rc=$?
+  log "dialog $1 -> exit $rc (terminal ${COLUMNS:-?}x${LINES:-?}, $(stty size 2>&1))"
+  return $rc
+}
+log "started by ${SUDO_USER:-root}: $0 $*"
+trap 'log "failed at line $LINENO: $BASH_COMMAND"' ERR
+
+[[ -f $SQUASHFS ]] || die "Can't find $SQUASHFS. Run this from the live USB/DVD."
+
+# ------------------------------------------------------------------ questions
+# The disk the live system itself runs from must not be offered.
+LIVE_DISK="$(lsblk -no PKNAME "$(findmnt -no SOURCE /cdrom)" 2>/dev/null || true)"
+# Only writable disks of at least 8 GB (this skips floppy drives, empty card readers, etc.).
+MIN_BYTES=8000000000
+mapfile -t DISKS < <(lsblk -dpnbo NAME,TYPE,RO,SIZE \
+                      | awk -v min=$MIN_BYTES '$2=="disk" && $3=="0" && $4>=min {print $1}' \
+                      | grep -v -E "^/dev/(loop|zram|sr|fd)" | grep -v -x "/dev/${LIVE_DISK:-none}" || true)
+
+if [[ -z $DISK ]]; then
+  [[ ${#DISKS[@]} -gt 0 ]] || die "No disk of 8 GB or more found to install to."
+  MENU=()
+  for d in "${DISKS[@]}"; do
+    MENU+=("$d" "$(lsblk -dno SIZE,MODEL "$d" | xargs)")
+  done
+  DISK="$(ui --menu "Choose the disk to install $OS on.\n\nEVERYTHING on that disk will be erased." 18 70 8 "${MENU[@]}")" \
+    || exit 1
+fi
+[[ -b $DISK ]] || die "$DISK is not a disk."
+[[ $DISK != "/dev/${LIVE_DISK:-none}" ]] || die "$DISK is the USB stick $OS is running from."
+BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+SIZE_GB=$(( BYTES / 1000000000 ))
+[[ $BYTES -ge $MIN_BYTES ]] || die "$DISK is too small or empty (${SIZE_GB} GB). At least 8 GB is needed."
+
+if [[ -z $FULLNAME && -z $NEWUSER && -z $YES ]]; then
+  FULLNAME="$(ui --inputbox "Your full name:" 10 60)" || exit 1
+fi
+if [[ -z $NEWUSER ]]; then
+  suggestion="$(echo "${FULLNAME%% *}" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"
+  NEWUSER="$(ui --inputbox "Username for logging in (lowercase letters and digits):" 10 60 "$suggestion")" || exit 1
+fi
+[[ $NEWUSER =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || die "Invalid username: '$NEWUSER'"
+[[ $NEWUSER != root && $NEWUSER != "$LIVE_USER" ]] || die "Choose a different username than '$NEWUSER'."
+[[ -n $FULLNAME ]] || FULLNAME="$NEWUSER"
+
+while [[ -z $PASSWORD ]]; do
+  p1="$(ui --passwordbox "Password for $NEWUSER:" 10 60)" || exit 1
+  p2="$(ui --passwordbox "Type the password again:" 10 60)" || exit 1
+  if [[ -z $p1 ]]; then ui --msgbox "The password can't be empty." 8 50
+  elif [[ $p1 != "$p2" ]]; then ui --msgbox "The passwords don't match. Try again." 8 50
+  else PASSWORD="$p1"; fi
+done
+
+if [[ -z $NEWHOST ]]; then
+  if [[ -n $YES ]]; then NEWHOST="${ID:-linux}-pc"
+  else NEWHOST="$(ui --inputbox "Computer name:" 10 60 "${ID:-linux}-pc")" || exit 1; fi
+fi
+[[ $NEWHOST =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] || die "Invalid computer name: '$NEWHOST'"
+
+if [[ -z $TZONE ]]; then
+  if [[ -n $YES ]]; then TZONE="UTC"
+  else TZONE="$(ui --inputbox "Time zone (for example Africa/Cairo, Europe/London, America/New_York):" 10 70 "UTC")" || exit 1; fi
+fi
+[[ -f /usr/share/zoneinfo/$TZONE ]] || die "Unknown time zone: '$TZONE'"
+
+if [[ -z $YES ]]; then
+  ui --yesno "Ready to install $OS.\n\nDisk:      $DISK (${SIZE_GB} GB) - WILL BE ERASED\nUser:      $NEWUSER\nComputer:  $NEWHOST\nTime zone: $TZONE\n\nContinue?" 16 64 \
+    --defaultno || { echo "Cancelled. Nothing was changed."; exit 1; }
+fi
+
+# ------------------------------------------------------------------ install
+cleanup() {
+  for m in sys/firmware/efi/efivars dev/pts dev proc sys run boot/efi ""; do
+    mountpoint -q "$TARGET/$m" 2>/dev/null && umount -lf "$TARGET/$m" || true
+  done
+}
+trap cleanup EXIT
+
+step "Partitioning $DISK"
+swapoff -a || true
+for part in $(lsblk -lnpo NAME "$DISK" | tail -n +2); do umount -f "$part" 2>/dev/null || true; done
+wipefs -af "$DISK" >/dev/null
+sgdisk --zap-all "$DISK" >/dev/null
+sgdisk -n1:0:+1M   -t1:EF02 -c1:bios-boot \
+       -n2:0:+512M -t2:EF00 -c2:efi \
+       -n3:0:0     -t3:8304 -c3:root "$DISK" >/dev/null
+partprobe "$DISK" 2>/dev/null || true
+udevadm settle
+PARTS=($(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2=="part"{print $1}'))
+[[ ${#PARTS[@]} -eq 3 ]] || die "Partitioning failed."
+ESP="${PARTS[1]}" ROOT="${PARTS[2]}"
+
+step "Formatting"
+mkfs.vfat -F32 -n EFI "$ESP" >/dev/null
+mkfs.ext4 -q -F -L "${ID:-linux}-root" "$ROOT"
+
+step "Copying the system (this takes a few minutes)"
+mkdir -p "$TARGET"
+mount "$ROOT" "$TARGET"
+unsquashfs -f -d "$TARGET" "$SQUASHFS"
+mkdir -p "$TARGET/boot/efi"
+mount "$ESP" "$TARGET/boot/efi"
+
+step "Configuring"
+for m in dev dev/pts proc sys run; do mount --bind "/$m" "$TARGET/$m"; done
+[[ -d /sys/firmware/efi/efivars ]] && mount --bind /sys/firmware/efi/efivars "$TARGET/sys/firmware/efi/efivars"
+
+cat > "$TARGET/etc/fstab" <<EOF
+# <file system>                            <mount point> <type> <options>          <dump> <pass>
+UUID=$(blkid -s UUID -o value "$ROOT")  /             ext4   errors=remount-ro  0      1
+UUID=$(blkid -s UUID -o value "$ESP")                      /boot/efi     vfat   umask=0077         0      1
+/swapfile                                  none          swap   sw                 0      0
+EOF
+fallocate -l 2G "$TARGET/swapfile" && chmod 600 "$TARGET/swapfile" && mkswap -q "$TARGET/swapfile"
+
+echo "$NEWHOST" > "$TARGET/etc/hostname"
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n\n::1 localhost ip6-localhost ip6-loopback\n' "$NEWHOST" > "$TARGET/etc/hosts"
+ln -sf "/usr/share/zoneinfo/$TZONE" "$TARGET/etc/localtime"
+echo "$TZONE" > "$TARGET/etc/timezone"
+: > "$TARGET/etc/machine-id"          # a new id is generated on first boot
+rm -f "$TARGET/var/lib/dbus/machine-id"
+sed -i 's/ (live from USB)//' "$TARGET/etc/motd" 2>/dev/null || true
+
+# Remove everything that only makes sense on the live USB.
+rm -f "$TARGET/etc/casper.conf" "$TARGET/etc/sudoers.d/live-user" \
+      "$TARGET/etc/lightdm/lightdm.conf.d/50-live-autologin.conf" \
+      "$TARGET/usr/share/applications/install-to-disk.desktop" \
+      "$TARGET/etc/xdg/autostart/trust-install-launcher.desktop" \
+      "$TARGET/usr/local/sbin/install-to-disk" "$TARGET/usr/local/bin/trust-install-launcher" \
+      "$TARGET/usr/local/bin/install-to-disk-window"
+
+KVER="$(ls -1 "$TARGET/lib/modules" | sort -V | tail -1)"
+chroot "$TARGET" /bin/bash -e <<EOF
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+if id "$LIVE_USER" >/dev/null 2>&1; then userdel -r "$LIVE_USER" 2>/dev/null || userdel "$LIVE_USER"; fi
+dpkg --purge casper user-setup >/dev/null 2>&1 || true
+useradd -m -s /bin/bash -c "$FULLNAME" "$NEWUSER"
+for g in sudo adm audio video plugdev netdev dialout cdrom lpadmin; do
+  getent group \$g >/dev/null && usermod -aG \$g "$NEWUSER" || true
+done
+passwd -l root >/dev/null
+EOF
+printf '%s:%s\n' "$NEWUSER" "$PASSWORD" | chroot "$TARGET" chpasswd
+
+step "Installing the boot loader (BIOS and UEFI)"
+cat > "$TARGET/etc/default/grub" <<EOF
+GRUB_DEFAULT=0
+GRUB_TIMEOUT_STYLE=menu
+GRUB_TIMEOUT=3
+GRUB_DISTRIBUTOR="$OS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX="$EXTRA_ARGS"
+EOF
+chroot "$TARGET" /bin/bash -e <<EOF
+update-initramfs -c -k "$KVER" >/dev/null
+grub-install --target=i386-pc "$DISK"
+# --removable puts GRUB at the fallback path every UEFI firmware looks at.
+grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram
+if [ -d /sys/firmware/efi/efivars ]; then
+  grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id="${ID:-linux}" || true
+fi
+update-grub
+EOF
+
+sync
+step "Done"
+echo "$OS is installed on $DISK."
+echo "Shut down, remove the USB stick, and start the computer. Log in as '$NEWUSER'."
+if [[ -z $YES ]]; then
+  ui --msgbox "$OS is installed on $DISK.\n\nShut down, remove the USB stick, and start the computer.\nLog in as '$NEWUSER' with the password you chose." 12 64 || true
+fi

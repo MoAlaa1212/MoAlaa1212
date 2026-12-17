@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install __OS_NAME__
+Comment=Install __OS_NAME__ on this computer's disk
+Exec=xfce4-terminal --title="Install __OS_NAME__" --geometry=90x28 -x /usr/local/bin/install-to-disk-window
+Icon=system-software-install
+Terminal=false
+Categories=System;

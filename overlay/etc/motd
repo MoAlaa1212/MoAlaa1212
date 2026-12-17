@@ -4,4 +4,5 @@
   * Connect to Wi-Fi:  nmtui
   * Hardware info:     lshw -short
   * Become root:       sudo -i
+  * Install to disk:   sudo install-to-disk
 

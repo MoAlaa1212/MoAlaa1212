@@ -96,7 +96,8 @@ EOF
 # ---------------------------------------------------------------- 3. branding
 log "Applying branding: $OS_NAME $OS_VERSION"
 cp -a "$ROOT_DIR/overlay/." "$CHROOT/"
-sed -i "s/__OS_NAME__/$OS_NAME/g; s/__OS_VERSION__/$OS_VERSION/g" "$CHROOT/etc/motd"
+sed -i "s/__OS_NAME__/$OS_NAME/g; s/__OS_VERSION__/$OS_VERSION/g" \
+  "$CHROOT/etc/motd" "$CHROOT/usr/share/applications/install-to-disk.desktop"
 cat > "$CHROOT/etc/os-release" <<EOF
 NAME="$OS_NAME"
 PRETTY_NAME="$OS_NAME $OS_VERSION"
@@ -132,6 +133,21 @@ if [[ $VARIANT == desktop ]]; then
   # Make Firefox the default web browser in XFCE (file comes from xfce4-helpers).
   sed -i 's/^WebBrowser=.*/WebBrowser=firefox/' "$CHROOT/etc/xdg/xfce4/helpers.rc"
   grep -q '^WebBrowser=' "$CHROOT/etc/xdg/xfce4/helpers.rc" || echo 'WebBrowser=firefox' >> "$CHROOT/etc/xdg/xfce4/helpers.rc"
+  # "Install" icon on the live desktop.
+  install -D -m 755 "$CHROOT/usr/share/applications/install-to-disk.desktop" \
+    "$CHROOT/home/$LIVE_USER/Desktop/install-to-disk.desktop"
+  chroot "$CHROOT" chown -R "$LIVE_USER:$LIVE_USER" "/home/$LIVE_USER/Desktop"
+  # Mark the launcher as trusted when the live session starts, so XFCE runs it
+  # without an "untrusted launcher" warning. (This has to happen on the running
+  # system: GVFS records the mark against the file's location there.)
+  cat > "$CHROOT/etc/xdg/autostart/trust-install-launcher.desktop" <<'EOT'
+[Desktop Entry]
+Type=Application
+Name=Trust installer launcher
+Exec=/usr/local/bin/trust-install-launcher
+OnlyShowIn=XFCE;
+NoDisplay=true
+EOT
   chroot "$CHROOT" groupadd -f -r autologin
   chroot "$CHROOT" usermod -aG autologin "$LIVE_USER"
 fi
@@ -144,7 +160,7 @@ umount_chroot
 log "Building squashfs root filesystem"
 cp "$(ls -1 "$CHROOT"/boot/vmlinuz-* | sort -V | tail -1)" "$IMAGE/casper/vmlinuz"
 cp "$(ls -1 "$CHROOT"/boot/initrd.img-* | sort -V | tail -1)" "$IMAGE/casper/initrd"
-mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -comp xz -noappend -e boot
+mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -comp xz -noappend -wildcards -e 'boot/initrd.img*'
 du -sx --block-size=1 "$CHROOT" | cut -f1 > "$IMAGE/casper/filesystem.size"
 else
   [[ -f "$IMAGE/casper/filesystem.squashfs" ]] || { echo "--iso-only needs a previous full build in work/"; exit 1; }

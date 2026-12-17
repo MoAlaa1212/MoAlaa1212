@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run at the start of the live desktop session: mark the "Install" launcher as
+# trusted so XFCE starts it without an "untrusted launcher" warning.
+f="$HOME/Desktop/install-to-disk.desktop"
+[ -f "$f" ] || exit 0
+gio set "$f" metadata::xfce-exe-checksum "$(sha256sum "$f" | cut -d' ' -f1)"

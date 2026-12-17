@@ -89,6 +89,34 @@ It works the same on every computer you plug the stick into.
 - **Shut down properly** (menu → Log Out → Shut Down) before pulling the stick out, so the
   last changes are written.
 
+## Installing on the computer's disk
+
+You can also install NovaOS on a computer's internal disk, so it starts without the USB stick.
+
+1. Start NovaOS from the USB stick.
+2. Start the installer:
+   - **desktop**: double-click **Install NovaOS** on the desktop, or find it under Applications → System.
+     The first time, XFCE asks whether to trust the launcher. Choose *Launch Anyway* or *Mark Executable*.
+   - **console**: run `sudo install-to-disk`.
+3. Answer the questions: which disk to use, your name, username, password, computer name and time zone.
+4. Confirm. **The whole disk is erased.** Copying takes a few minutes.
+5. Shut down, remove the USB stick, and start the computer.
+
+What you get:
+- A normal installed system with your own user and password. The live `nova` user, auto-login
+  and the live-boot parts are removed.
+- The disk boots on both **UEFI** and **legacy BIOS** computers, so you can move it to another machine.
+- A 2 GB swap file. Kernel updates through `sudo apt upgrade` keep working.
+- Files saved on the USB stick are **not** copied. You get a clean system.
+
+The installer won't let you pick the USB stick it's running from, or a disk smaller than 8 GB.
+It always uses the whole disk; it can't install next to Windows yet. You can also run it
+without questions, for example to set up several computers the same way:
+
+```bash
+sudo install-to-disk --disk /dev/sda --user alice --password 'secret' --hostname office-pc --timezone Africa/Cairo --yes
+```
+
 ## Making it your own
 
 Everything you would normally change lives in `config/`:
@@ -122,6 +150,6 @@ edition) rebuilds just the ISO from the last build, in under a minute.
 
 ## Roadmap ideas
 
-- An installer, to put NovaOS on the internal disk.
+- A graphical installer, and installing next to Windows (dual boot).
 - Secure Boot support, using the signed shim and GRUB.
 - An ARM64 build for Raspberry Pi and ARM laptops.
