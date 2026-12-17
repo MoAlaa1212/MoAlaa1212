@@ -1,6 +1,7 @@
 # Core live system (always installed)
 linux-generic
 casper
+user-setup
 initramfs-tools
 systemd-sysv
 sudo

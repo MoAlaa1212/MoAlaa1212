@@ -89,6 +89,17 @@ echo "$OS_NAME $OS_VERSION \\n \\l" > "$CHROOT/etc/issue"
 printf 'export USERNAME="%s"\nexport USERFULLNAME="%s live user"\nexport HOST="%s"\nexport BUILD_SYSTEM="Ubuntu"\n' \
   "$LIVE_USER" "$OS_NAME" "$HOSTNAME" > "$CHROOT/etc/casper.conf"
 
+# Create the live user now (no password, passwordless sudo) instead of at boot.
+chroot "$CHROOT" /bin/bash -e <<EOF
+id "$LIVE_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash -c "$OS_NAME live user" "$LIVE_USER"
+for g in sudo adm audio video plugdev netdev dialout cdrom; do
+  getent group \$g >/dev/null && usermod -aG \$g "$LIVE_USER" || true
+done
+passwd -d "$LIVE_USER"
+echo "$LIVE_USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/live-user
+chmod 440 /etc/sudoers.d/live-user
+EOF
+
 chroot "$CHROOT" update-initramfs -u -k all
 rm -f "$CHROOT/usr/sbin/policy-rc.d"
 umount_chroot
