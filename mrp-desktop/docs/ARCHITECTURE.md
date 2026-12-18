@@ -58,6 +58,12 @@ so they are unit-tested directly.
 
 A database made by an older version gets the new columns added when it is opened.
 
+`storage/db.py` talks to the database through SQLAlchemy Core, so the same code runs
+on the local SQLite file and on a shared SQL Server (`mssql+pyodbc`). Text is Unicode
+(NVARCHAR on SQL Server), dates are stored as `YYYY-MM-DD`, and every import is one
+transaction. The choice of database is kept in `database.json` next to the local file
+(`storage/connection.py`).
+
 Movement types: `issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
 
 ## Import approach

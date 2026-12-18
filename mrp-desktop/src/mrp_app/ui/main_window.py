@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QDialog,
     QMessageBox,
     QProgressBar,
     QStackedWidget,
@@ -80,6 +81,10 @@ def app_dir() -> Path:
 
 def default_workspace() -> Path:
     return app_dir() / "workspace.db"
+
+
+def database_config_path() -> Path:
+    return app_dir() / "database.json"
 
 
 def backup_dir() -> Path:
@@ -251,6 +256,7 @@ class MainWindow(QMainWindow):
         m = self.menuBar().addMenu("&File")
         for text, slot, key in (
             ("Open workspace…", self.open_workspace, QKeySequence.Open),
+            ("Database connection…", self.database_dialog, None),
             ("Load mapping profile…", self.load_profile, None),
             ("Export this page to Excel…", self.export_view, QKeySequence("Ctrl+E")),
             ("Quit", self.close, QKeySequence.Quit),
@@ -379,6 +385,33 @@ class MainWindow(QMainWindow):
             self.store = Store(path)
             self.refresh()
 
+    def database_dialog(self) -> None:
+        from mrp_app.storage.connection import DatabaseConfig, open_store  # noqa: PLC0415
+        from mrp_app.ui.database_dialog import DatabaseDialog, server_is_empty  # noqa: PLC0415
+
+        dlg = DatabaseDialog(DatabaseConfig.load(database_config_path()), self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cfg = dlg.config
+        try:
+            new = open_store(cfg, default_workspace(), dlg.password)
+        except Exception as exc:  # noqa: BLE001
+            log_error("Opening database failed")
+            QMessageBox.warning(self, APP_NAME, f"Could not open the database:\n{exc}")
+            return
+        if dlg.copy_local and cfg.kind == "sqlserver" and self.store.kind == "sqlite":
+            if server_is_empty(new):
+                rows = self.store.copy_to(new)
+                self.statusBar().showMessage(f"Copied {sum(rows.values()):,} rows to the server", 8000)
+            else:
+                QMessageBox.information(self, APP_NAME, "The server already has data, so nothing was copied. "
+                                        "Your local file is unchanged.")
+        cfg.save(database_config_path())
+        self.background.wait(30000)
+        self.store.close()
+        self.store = new
+        self.refresh()
+
     def load_profile(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Mapping profile", "", "Profile (*.json)")
         if path:
@@ -479,6 +512,16 @@ def run(argv: list[str]) -> int:
                 break
         except (OSError, ValueError):
             log_error(f"Could not read mapping profile {candidate}")
-    window = MainWindow(Store(default_workspace()), profile)
+    from mrp_app.storage.connection import DatabaseConfig, open_store  # noqa: PLC0415
+
+    cfg = DatabaseConfig.load(database_config_path())
+    try:
+        store = open_store(cfg, default_workspace())
+    except Exception as exc:  # noqa: BLE001
+        log_error("Opening the shared database failed")
+        QMessageBox.warning(None, APP_NAME, f"Could not reach {cfg.label}:\n{str(exc).splitlines()[0][:300]}\n\n"
+                            "Opening the local file instead. Use File > Database connection to retry.")
+        store = Store(default_workspace())
+    window = MainWindow(store, profile)
     window.show()
     return app.exec()

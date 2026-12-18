@@ -142,3 +142,14 @@ def test_background_import_and_backup(profile, sample_dir, tmp_path, monkeypatch
     store.close()
     # Saved on disk: a new connection sees the data.
     assert len(Store(tmp_path / "workspace.db").load("on_hand")) == 12
+
+
+def test_database_dialog_needs_server(window):
+    from mrp_app.storage.connection import DatabaseConfig
+    from mrp_app.ui.database_dialog import DatabaseDialog
+
+    dlg = DatabaseDialog(DatabaseConfig())
+    assert dlg.local.isChecked() and not dlg.fields.isEnabled()
+    dlg.server.setChecked(True)
+    assert dlg.fields.isEnabled()
+    assert dlg.test() is False and "server" in dlg.result.text()

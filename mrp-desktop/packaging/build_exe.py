@@ -24,6 +24,10 @@ PyInstaller.__main__.run([
     "--hidden-import", "openpyxl",
     "--hidden-import", "xlrd",
     "--collect-submodules", "openpyxl",
+    # SQL Server workspace: the dialect is picked from the URL at run time.
+    "--hidden-import", "pyodbc",
+    "--hidden-import", "sqlalchemy.dialects.mssql.pyodbc",
+    "--hidden-import", "sqlalchemy.dialects.sqlite.pysqlite",
     "--add-data", f"{ROOT / 'mapping_profiles'}{sep}mapping_profiles",
     "--add-data", f"{ROOT / 'src' / 'mrp_app' / 'ui' / 'assets'}{sep}mrp_app/ui/assets",
     "--add-data", f"{ROOT / 'sample_data'}{sep}sample_data",

@@ -90,6 +90,20 @@ folder. Uninstalling or updating the app keeps this folder. Data from older vers
 `Documents\MRP Analyzer` is moved over on first start. *File → Open workspace…* opens or
 creates another database file, for example one per company.
 
+### Shared SQL Server (several users)
+
+*File → Database connection…* switches the app to a SQL Server database so everyone
+imports into, and analyses, the same data. Enter the server (`SERVER\SQLEXPRESS` or
+`10.0.0.5,1433`) and database name; leave the login empty to use Windows sign-in, or
+enter a SQL login (the password can be remembered, encrypted for your Windows user).
+*Test connection* checks it first. On first use the app creates its tables, so the login
+needs rights to create tables in that database (`db_owner`, or `db_ddladmin` plus
+read/write). Tick *Copy my local data to the server* to move your existing imports up
+(only when the server is still empty). The app uses the newest Microsoft ODBC Driver for
+SQL Server it finds, or the `SQL Server` driver built into Windows. If the server can't be
+reached at start-up, the app opens the local file and says so. Back up the server
+database with SQL Server's own maintenance plan.
+
 ## Try it with the sample data
 
 1. Start the app.
