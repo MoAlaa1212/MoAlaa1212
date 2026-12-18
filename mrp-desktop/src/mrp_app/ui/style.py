@@ -49,6 +49,13 @@ STATUS_COLORS = {
     "PARTIAL": GOLD,
     "RECEIVED": "#6FCF97",
     "OPEN": "#56CCF2",
+    # batches / FEFO
+    "EXPIRED": "#EB5757",
+    "CRITICAL": "#F2994A",
+    "WARNING": GOLD,
+    "NO EXPIRY": MUTED,
+    "NOT FEFO": "#F2994A",
+    "EXPIRED LOT ISSUED": "#EB5757",
 }
 
 ROW_ALERT = "#231314"  # faint red tint on black for REORDER rows

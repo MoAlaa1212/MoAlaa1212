@@ -13,6 +13,8 @@ from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, ROW_ALERT, S
 BADGE_COLUMNS = {
     "status": STATUS_COLORS,
     "reorder_status": STATUS_COLORS,
+    "expiry_status": STATUS_COLORS,
+    "issue": STATUS_COLORS,
     "movement_class": CLASS_COLORS,
     "gap_type": GAP_COLORS,
     "abc": {"A": GOLD, "B": "#B39DDB", "C": MUTED},
@@ -25,7 +27,7 @@ HEADER_OVERRIDES = {
     "trend_pct_month": "Trend / month", "forecast_accuracy": "Forecast accuracy",
     "forecast_next_month": "Forecast next month", "forecast_next_3_months": "Forecast 3 months",
     "on_time_pct": "On time", "p90_lead_days": "P90 lead days", "po_lines": "PO lines",
-    "po_receipts": "PO receipts", "po_number": "PO number",
+    "po_receipts": "PO receipts", "po_number": "PO number", "fefo_rank": "FEFO order",
 }
 PERCENT_COLUMNS = {"difference_pct", "trend_pct_month"}
 SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate"}

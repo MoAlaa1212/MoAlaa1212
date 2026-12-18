@@ -14,6 +14,7 @@ import pandas as pd
 
 from mrp_app.analysis.classification import ClassParams, movement_class, xyz_class
 from mrp_app.analysis.consumption import consumption_summary, monthly_consumption
+from mrp_app.analysis.expiry import ExpiryParams, batch_stock, expiry_analysis, fefo_violations
 from mrp_app.analysis.forecast import ForecastParams, forecast_items
 from mrp_app.analysis.lead_time import LeadTimeParams, lead_time_stats, planning_lead_times, po_lines
 from mrp_app.analysis.reconcile import ReconcileParams, reconcile, reconcile_summary
@@ -29,6 +30,7 @@ class Settings:
     reconcile: ReconcileParams = field(default_factory=ReconcileParams)
     forecast: ForecastParams = field(default_factory=ForecastParams)
     lead_time: LeadTimeParams = field(default_factory=LeadTimeParams)
+    expiry: ExpiryParams = field(default_factory=ExpiryParams)
 
 
 def _frame(df: pd.DataFrame | None, cols: list[str]) -> pd.DataFrame:
@@ -80,6 +82,11 @@ class Analysis:
         self.cons_company = consumption_summary(self.movements, "company")
         self.monthly_warehouse = monthly_consumption(self.movements, "warehouse")
         self.monthly_company = monthly_consumption(self.movements, "company")
+        demand = self.rec_warehouse[["item_code", "warehouse"]].assign(
+            planning_daily=self.rec_warehouse["forecast_daily"].fillna(self.rec_warehouse["avg_daily"]))
+        self.batches = expiry_analysis(batch_stock(self.movements, self.wms_stock), demand, self.items,
+                                       pd.Timestamp.today(), s.expiry)
+        self.fefo = fefo_violations(self.movements, self.batches)
         self.recon = reconcile(self.on_hand, self.wms_stock, self.items, s.reconcile)
         self.recon_summary = reconcile_summary(self.recon)
         self.item_profile = self._item_profile()
@@ -149,6 +156,14 @@ class Analysis:
                          ("accuracy", "forecast_accuracy")):
             df[dst] = fc[src].reindex(codes) if src in fc else np.nan
 
+        b = self.batches
+        if not b.empty:
+            df["nearest_expiry"] = b[b["quantity"] > 0].groupby("item_code")["expiry_date"].min().reindex(codes)
+            df["expired_qty"] = b[b["expiry_status"] == "EXPIRED"].groupby("item_code")["quantity"].sum().reindex(codes).fillna(0.0)
+            df["at_risk_value"] = b.groupby("item_code")["at_risk_value"].sum().reindex(codes).fillna(0.0)
+        else:
+            df["nearest_expiry"], df["expired_qty"], df["at_risk_value"] = pd.NaT, 0.0, 0.0
+
         gaps = self.recon[self.recon["gap_type"] != "MATCH"] if not self.recon.empty else self.recon
         df["wms_gap_lines"] = gaps.groupby("item_code").size().reindex(codes).fillna(0).astype(int) if not gaps.empty else 0
         df["wms_gap_qty"] = gaps.groupby("item_code")["difference"].sum().reindex(codes).fillna(0.0) if not gaps.empty else 0.0
@@ -159,7 +174,8 @@ class Analysis:
             "trend_pct_month", "forecast_method", "forecast_accuracy", "days_of_cover", "turnover",
             "lead_time_days", "lead_time_source", "measured_lead_days", "p90_lead_days", "on_time_pct",
             "po_receipts", "main_supplier", "reorder_point", "suggested_qty", "last_demand_date",
-            "days_since_demand", "warehouses", "wms_gap_lines", "wms_gap_qty",
+            "days_since_demand", "warehouses", "nearest_expiry", "expired_qty", "at_risk_value",
+            "wms_gap_lines", "wms_gap_qty",
             "unit_cost", "uom", "moq", "total_qty",
         ]
         return df[order].reset_index()
@@ -180,8 +196,17 @@ class Analysis:
             "dead_value": float(by_class.get("DEAD", 0.0)),
             "wms_gap_lines": len(gaps),
             "wms_gap_value": float(gaps["difference_value"].abs().sum()) if not gaps.empty else 0.0,
+            "expired_value": float((self.batches["quantity"] * self.batches["item_code"].map(self._unit_cost())
+                                    ).where(self.batches["expiry_status"] == "EXPIRED", 0).sum()) if not self.batches.empty else 0.0,
+            "at_risk_value": float(self.batches["at_risk_value"].sum()) if not self.batches.empty else 0.0,
+            "fefo_violations": len(self.fefo),
             "wms_match_rate": float((self.recon["gap_type"] == "MATCH").mean()) if not self.recon.empty else float("nan"),
         }
+
+    def _unit_cost(self) -> pd.Series:
+        if self.items.empty or "unit_cost" not in self.items:
+            return pd.Series(dtype=float)
+        return self.items.set_index("item_code")["unit_cost"].fillna(0.0)
 
     def class_summary(self) -> pd.DataFrame:
         p = self.item_profile
@@ -208,6 +233,8 @@ class Analysis:
             "movements": m.head(200),
             "open_orders": self.open_orders[self.open_orders["item_code"] == item_code],
             "po_lines": self.po_lines[self.po_lines["item_code"] == item_code],
+            "batches": self.batches[self.batches["item_code"] == item_code],
+            "fefo": self.fefo[self.fefo["item_code"] == item_code],
             "suppliers": self.lead_item_suppliers[self.lead_item_suppliers["item_code"] == item_code],
             "wms": self.recon[self.recon["item_code"] == item_code] if not self.recon.empty else self.recon,
             "transfers": self.transfers[self.transfers["item_code"] == item_code],

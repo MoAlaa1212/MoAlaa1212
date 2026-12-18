@@ -206,7 +206,10 @@ def _normalise_movements(
         errors.append(f"{int(ignored.sum())} rows ignored as you chose.")
     df["movement_type"] = mapped
     df = df[mapped.notna()].copy()
-    df["quantity"] = df["quantity"].abs()
+    # The type says the direction, so quantities are stored positive. Adjustments keep
+    # their sign (+ found, - written off) because the type alone doesn't say which.
+    adj = df["movement_type"] == MovementType.ADJUSTMENT.value
+    df["quantity"] = df["quantity"].abs().where(~adj, df["quantity"])
     return df
 
 

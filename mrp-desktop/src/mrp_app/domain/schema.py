@@ -101,11 +101,17 @@ PURCHASE_ORDERS = TableSpec(
 WMS_STOCK = TableSpec(
     "wms_stock",
     required=("item_code", "warehouse", "quantity"),
-    optional=("location", "lot", "uom", "snapshot_date"),
+    optional=("location", "lot", "uom", "snapshot_date", "expiry_date"),
 )
 
 TABLES: dict[str, TableSpec] = {
     t.name: t for t in (ITEMS, MOVEMENTS, ON_HAND, OPEN_ORDERS, WMS_STOCK, PURCHASE_ORDERS)
+}
+
+# Signed effect of each movement type on stock (adjustments carry their own sign).
+STOCK_SIGN = {
+    MovementType.RECEIPT.value: 1, MovementType.TRANSFER_IN.value: 1, MovementType.RETURN.value: 1,
+    MovementType.ISSUE.value: -1, MovementType.TRANSFER_OUT.value: -1, MovementType.ADJUSTMENT.value: 1,
 }
 
 # Columns that hold dates, in any table.

@@ -239,12 +239,14 @@ class Item360Page(Page):
         self.moves = self.table(("warehouse", "movement_type"))
         self.pos = self.table()
         self.po_hist = self.table(("supplier", "status"))
+        self.batch_tab = self.table(("warehouse", "expiry_status"))
         self.wms = self.table()
         self.transfers = self.table()
         self.tabs.addTab(self.wh, "By warehouse")
         self.tabs.addTab(self.moves, "Movements")
         self.tabs.addTab(self.pos, "Open POs")
         self.tabs.addTab(self.po_hist, "PO history")
+        self.tabs.addTab(self.batch_tab, "Batches")
         self.tabs.addTab(self.wms, "WMS vs ERP")
         self.tabs.addTab(self.transfers, "Transfers")
         split.addWidget(chart_card)
@@ -320,6 +322,7 @@ class Item360Page(Page):
         self.moves.set_frame(d["movements"])
         self.pos.set_frame(d["open_orders"])
         self.po_hist.set_frame(d["po_lines"])
+        self.batch_tab.set_frame(d["batches"])
         self.wms.set_frame(d["wms"])
         self.transfers.set_frame(d["transfers"])
 
@@ -503,6 +506,61 @@ class SuppliersPage(Page):
     def export_frames(self):
         return {"Suppliers": self.suppliers.frame(), "Lead time by item": self.items.frame(),
                 "PO lines": self.lines.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class ExpiryPage(Page):
+    title = "Expiry & batches"
+    subtitle = ("Stock per batch with its expiry date, used first-expired-first-out at each warehouse's demand. "
+                "Value at risk is what won't be used before it expires. FEFO alerts list issues taken from a "
+                "newer batch while an older one was still in stock. Thresholds are on Settings.")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.cards = {
+            "expired": KpiCard("Expired stock"),
+            "critical": KpiCard("Expiring soon"),
+            "risk": KpiCard("Value at risk (FEFO)"),
+            "fefo": KpiCard("FEFO alerts"),
+        }
+        for i, c in enumerate(self.cards.values()):
+            grid.addWidget(c, 0, i)
+        self.lay.addLayout(grid)
+        self.tabs = QTabWidget()
+        self.batches = self.table(("expiry_status", "warehouse", "source"))
+        self.risk = self.table(("expiry_status", "warehouse"))
+        self.fefo = self.table(("issue", "warehouse"))
+        self.tabs.addTab(self.batches, "Batches")
+        self.tabs.addTab(self.risk, "At risk")
+        self.tabs.addTab(self.fefo, "FEFO alerts")
+        self.lay.addWidget(self.tabs, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        b = a.batches
+        k = a.kpis()
+        red = f"color: {STATUS_COLORS['REORDER']}"
+        if b.empty:
+            for c in self.cards.values():
+                c.set("–", "import WMS stock with lots, or a movement log with batches")
+        else:
+            exp = b[b["expiry_status"] == "EXPIRED"]
+            soon = b[b["expiry_status"] == "CRITICAL"]
+            self.cards["expired"].set(money(k["expired_value"]), f"{len(exp)} batch(es), {exp['quantity'].sum():,.0f} units")
+            self.cards["expired"].value.setStyleSheet(red if len(exp) else "")
+            self.cards["critical"].set(f"{len(soon)} batch(es)",
+                                       f"within {a.settings.expiry.critical_days} days · {soon['quantity'].sum():,.0f} units")
+            self.cards["risk"].set(money(k["at_risk_value"]), "won't be used before expiry at current demand")
+            self.cards["fefo"].set(str(k["fefo_violations"]), "issues that skipped an older batch")
+            self.cards["fefo"].value.setStyleSheet(red if k["fefo_violations"] else "")
+        self.batches.set_frame(b)
+        self.risk.set_frame(b[b["at_risk_qty"] > 0] if not b.empty else b)
+        self.fefo.set_frame(a.fefo)
+
+    def export_frames(self):
+        return {"Batches": self.batches.frame(), "At risk": self.risk.frame(), "FEFO alerts": self.fefo.frame()}
 
 
 # ---------------------------------------------------------------------------------
@@ -758,6 +816,10 @@ class SettingsPage(Page):
         lead_card = group("Supplier lead time", settings.lead_time, [
             ("min_samples", "Use measured lead time after (receipts)", 1, 50, 1, None, 1),
             ("grace_days", "On time if late by at most (days)", 0, 30, 1, None, 1),
+        ])
+        group("Expiry", settings.expiry, [
+            ("critical_days", "Expiring soon within (days)", 1, 365, 5, None, 1),
+            ("warning_days", "Warning within (days)", 1, 730, 10, None, 1),
         ])
         self.use_measured = QCheckBox("Plan on measured supplier lead time")
         self.use_measured.setChecked(settings.lead_time.use_measured)

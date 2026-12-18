@@ -133,6 +133,16 @@ the Settings tab holds the defaults for items that don't have them.
   item master lead time and safety stock becomes
   z × √(L × σ_demand² + d² × σ_lead²).
 
+**Expiry and FEFO** (`analysis/expiry.py`)
+- Batch stock from the WMS snapshot when it has lots, else net movements per lot.
+  Expiry date from the WMS row, else from movement rows of the same lot.
+- Status by days to expiry (from today): EXPIRED < 0, CRITICAL ≤ 30, WARNING ≤ 90, OK.
+- Value at risk: batches used oldest expiry first at the warehouse's daily demand;
+  usable = min(qty, demand × days left − earlier batches); the rest is at risk.
+- FEFO alerts: an issue from a lot while an older-expiry lot of the same item and
+  warehouse was in stock (running balance from the log, or current stock if the log
+  has no receipts for it), and issues of a lot after its expiry date.
+
 ## Linking
 
 `analysis/engine.py` builds one `Analysis` from the workspace and settings. Every
@@ -145,6 +155,6 @@ is what Item 360 shows.
 
 - Mapping-profile editor in the UI (preview the file, pick columns from dropdowns).
 - Date-range filters and saved views.
-- Bin-level WMS comparison (needs bin-level ERP stock) and lot/expiry checks.
+- Bin-level WMS comparison (needs bin-level ERP stock).
 - BOM explosion for manufactured items (true MRP: finished-goods demand → components).
 - Signed installer (MSIX or Inno Setup) and auto-update.

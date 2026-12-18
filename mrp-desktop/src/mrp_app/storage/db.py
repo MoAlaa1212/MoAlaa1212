@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS on_hand (
 );
 CREATE TABLE IF NOT EXISTS wms_stock (
     item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
-    location TEXT, lot TEXT, uom TEXT, snapshot_date TEXT
+    location TEXT, lot TEXT, uom TEXT, snapshot_date TEXT, expiry_date TEXT
 );
 CREATE TABLE IF NOT EXISTS open_orders (
     item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,

@@ -34,6 +34,7 @@ def test_every_page_renders(window):
     assert window.pages["wms"].table_.model.rowCount() > 0
     assert window.pages["forecast"].fc.model.rowCount() > 0
     assert window.pages["suppliers"].suppliers.model.rowCount() == 3
+    assert window.pages["expiry"].fefo.model.rowCount() > 0
 
 
 def test_forecast_settings_toggle(window):
