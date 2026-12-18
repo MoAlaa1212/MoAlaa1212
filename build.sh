@@ -227,6 +227,7 @@ set gfxmode=1920x1080,1280x1024,1280x800,1024x768,800x600,auto
 set gfxpayload=keep
 if loadfont /boot/grub/themes/$OS_ID/sans_16.pf2; then
   loadfont /boot/grub/themes/$OS_ID/sans_20.pf2
+  loadfont /boot/grub/themes/$OS_ID/mono_12.pf2
   terminal_output gfxterm serial
   background_color "#222225"
   set theme=/boot/grub/themes/$OS_ID/theme.txt

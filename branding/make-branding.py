@@ -177,6 +177,10 @@ def main():
             os.remove(out("grub", old))
     for size in (16, 20):
         subprocess.run(["grub-mkfont", "-s", str(size), "-o", out("grub", f"sans_{size}.pf2"), SANS], check=True)
+    # Small monospace font for GRUB's text area: GRUB makes that area at least
+    # 80x24 characters, so this keeps it inside the menu card.
+    subprocess.run(["grub-mkfont", "-s", "12", "-o", out("grub", "mono_12.pf2"),
+                    os.path.join(FONT_DIR, "LiberationMono-Regular.ttf")], check=True)
     print("Branding written to", HERE)
 
 

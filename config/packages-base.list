@@ -36,4 +36,5 @@ grub-pc-bin
 grub-efi-amd64-bin
 grub2-common
 plymouth
+fontconfig
 fonts-liberation

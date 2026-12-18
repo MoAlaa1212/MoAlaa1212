@@ -3,12 +3,12 @@ title-text: ""
 desktop-image: "background.png"
 desktop-image-scale-method: "stretch"
 desktop-color: "#09090A"
-terminal-font: "Liberation Sans Regular 16"
+terminal-font: "Liberation Mono Regular 12"
 # GRUB's text area (shown while the system loads) sits on the menu's card.
-terminal-left: "27%"
-terminal-top: "50%"
-terminal-width: "46%"
-terminal-height: "33%"
+terminal-left: "26%"
+terminal-top: "48%"
+terminal-width: "48%"
+terminal-height: "37%"
 
 + boot_menu {
   left = 27%
