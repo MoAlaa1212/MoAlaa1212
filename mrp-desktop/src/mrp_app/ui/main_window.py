@@ -52,6 +52,7 @@ NAV = [
     ("expiry", "Expiry & batches", "\u231B"),
     ("consumption", "Consumption", "\U0001F4C8"),
     ("wms", "WMS vs ERP", "\U0001F504"),
+    ("reports", "Reports", "\U0001F5A8"),
     ("data", "Data", "\U0001F4E5"),
     ("settings", "Settings", "\u2699"),
 ]
@@ -184,6 +185,7 @@ class MainWindow(QMainWindow):
             "expiry": P.ExpiryPage(),
             "consumption": P.ConsumptionPage(),
             "wms": P.WmsPage(),
+            "reports": P.ReportsPage(app_dir() / "reports.json"),
             "data": P.DataPage(),
             "settings": P.SettingsPage(self.settings),
         }

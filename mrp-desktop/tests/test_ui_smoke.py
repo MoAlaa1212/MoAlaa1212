@@ -153,3 +153,11 @@ def test_database_dialog_needs_server(window):
     dlg.server.setChecked(True)
     assert dlg.fields.isEnabled()
     assert dlg.test() is False and "server" in dlg.result.text()
+
+
+def test_reports_page_run_now(window, tmp_path):
+    page = window.pages["reports"]
+    page.folder.setText(str(tmp_path))
+    page.pdf.setChecked(False)
+    paths = page.run_now()
+    assert len(paths) == 1 and paths[0].suffix == ".xlsx" and paths[0].exists()

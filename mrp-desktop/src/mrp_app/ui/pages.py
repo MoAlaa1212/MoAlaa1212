@@ -847,6 +847,195 @@ class DataPage(Page):
 
 
 # ---------------------------------------------------------------------------------
+class ReportsPage(Page):
+    title = "Reports"
+    subtitle = ("The inventory control pack: an Excel workbook with every list, and a PDF summary to "
+                "share. Run it now, or schedule it with Windows Task Scheduler (it runs while you are "
+                "signed in, even with the app closed).")
+
+    def __init__(self, book_path, parent=None):
+        super().__init__(parent)
+        from PySide6.QtCore import QTime  # noqa: PLC0415
+        from PySide6.QtWidgets import QLineEdit, QTimeEdit  # noqa: PLC0415
+
+        from mrp_app.reports.schedule import FREQUENCIES, WEEKDAYS, ScheduleBook  # noqa: PLC0415
+
+        self.book = ScheduleBook.load(book_path)
+        split = QSplitter(Qt.Horizontal)
+        form_card = Card()
+        form_card.body.addWidget(section_title("Report"))
+        form = QFormLayout()
+        self.name = QLineEdit("Weekly inventory pack")
+        self.company = QLineEdit()
+        self.company.setPlaceholderText("shown on the report (optional)")
+        self.freq = QComboBox()
+        for k, v in FREQUENCIES.items():
+            self.freq.addItem(v, k)
+        self.freq.setCurrentIndex(1)
+        self.weekday = QComboBox()
+        self.weekday.addItems([d.title() for d in WEEKDAYS])
+        self.weekday.setCurrentIndex(6)
+        self.day = QSpinBox()
+        self.day.setRange(1, 28)
+        self.time = QTimeEdit(QTime(7, 0))
+        self.time.setDisplayFormat("HH:mm")
+        folder_row = QHBoxLayout()
+        from pathlib import Path  # noqa: PLC0415
+
+        self.folder = QLineEdit(str(Path.home() / "Documents" / "MRP reports"))
+        browse = QPushButton("Browse")
+        browse.clicked.connect(self._browse)
+        folder_row.addWidget(self.folder)
+        folder_row.addWidget(browse)
+        self.excel = QCheckBox("Excel workbook (every list)")
+        self.excel.setChecked(True)
+        self.pdf = QCheckBox("PDF summary")
+        self.pdf.setChecked(True)
+        self.keep = QSpinBox()
+        self.keep.setRange(1, 520)
+        self.keep.setValue(12)
+        form.addRow("Name", self.name)
+        form.addRow("Company", self.company)
+        form.addRow("Repeat", self.freq)
+        form.addRow("Weekday", self.weekday)
+        form.addRow("Day of month", self.day)
+        form.addRow("Time", self.time)
+        form.addRow("Save to folder", folder_row)
+        form.addRow("", self.excel)
+        form.addRow("", self.pdf)
+        form.addRow("Keep newest", self.keep)
+        form_card.body.addLayout(form)
+        buttons = QHBoxLayout()
+        self.run_btn = QPushButton("Run now")
+        self.run_btn.clicked.connect(self.run_now)
+        self.save_btn = QPushButton("Save and schedule")
+        self.save_btn.setObjectName("Primary")
+        self.save_btn.clicked.connect(self.save_schedule)
+        self.del_btn = QPushButton("Delete schedule")
+        self.del_btn.clicked.connect(self.delete_schedule)
+        for b in (self.run_btn, self.save_btn, self.del_btn):
+            buttons.addWidget(b)
+        form_card.body.addLayout(buttons)
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.message.setObjectName("PageSubtitle")
+        form_card.body.addWidget(self.message)
+        form_card.body.addStretch()
+        self.freq.currentIndexChanged.connect(self._freq_changed)
+        self._freq_changed()
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(section_title("Scheduled reports (click one to edit)"))
+        self.list = self.table()
+        self.list.view.clicked.connect(self._pick)
+        rl.addWidget(self.list, 1)
+        split.addWidget(form_card)
+        split.addWidget(right)
+        split.setSizes([460, 700])
+        self.lay.addWidget(split, 1)
+        self._refresh_list()
+
+    def _freq_changed(self):
+        f = self.freq.currentData()
+        self.weekday.setEnabled(f == "weekly")
+        self.day.setEnabled(f == "monthly")
+
+    def _browse(self):
+        from PySide6.QtWidgets import QFileDialog  # noqa: PLC0415
+
+        d = QFileDialog.getExistingDirectory(self, "Save reports to", self.folder.text())
+        if d:
+            self.folder.setText(d)
+
+    def _schedule(self):
+        from mrp_app.reports.schedule import WEEKDAYS, ReportSchedule  # noqa: PLC0415
+
+        old = self.book.get(self.name.text().strip())
+        return ReportSchedule(
+            name=self.name.text().strip() or "Report", folder=self.folder.text().strip(),
+            frequency=self.freq.currentData(), time=self.time.time().toString("HH:mm"),
+            weekday=WEEKDAYS[self.weekday.currentIndex()], day=self.day.value(),
+            excel=self.excel.isChecked(), pdf=self.pdf.isChecked(), keep=self.keep.value(),
+            company=self.company.text().strip(),
+            last_run=old.last_run if old else "", last_result=old.last_result if old else "",
+        )
+
+    def _refresh_list(self):
+        from mrp_app.reports.schedule import frame_of  # noqa: PLC0415
+
+        self.list.set_frame(frame_of(self.book))
+
+    def _pick(self, index):
+        from PySide6.QtCore import QTime  # noqa: PLC0415
+
+        from mrp_app.reports.schedule import WEEKDAYS  # noqa: PLC0415
+
+        row = self.list.proxy.mapToSource(index).row()
+        s = self.book.schedules[row] if row < len(self.book.schedules) else None
+        if s is None:
+            return
+        self.name.setText(s.name)
+        self.company.setText(s.company)
+        self.freq.setCurrentIndex(max(self.freq.findData(s.frequency), 0))
+        self.weekday.setCurrentIndex(WEEKDAYS.index(s.weekday) if s.weekday in WEEKDAYS else 6)
+        self.day.setValue(s.day)
+        self.time.setTime(QTime.fromString(s.time, "HH:mm"))
+        self.folder.setText(s.folder)
+        self.excel.setChecked(s.excel)
+        self.pdf.setChecked(s.pdf)
+        self.keep.setValue(s.keep)
+
+    def run_now(self) -> list:
+        from mrp_app.reports.schedule import run_report  # noqa: PLC0415
+
+        s = self._schedule()
+        if not (s.excel or s.pdf):
+            self.message.setText("Pick Excel, PDF or both.")
+            return []
+        if self.analysis is None:
+            self.message.setText("Nothing to report yet: import data first.")
+            return []
+        try:
+            paths = run_report(s, self.analysis)
+        except Exception as exc:  # noqa: BLE001
+            self.message.setText(f"Could not write the report: {exc}")
+            return []
+        self.message.setText("Saved " + " and ".join(p.name for p in paths) + f" in {s.folder}")
+        return paths
+
+    def save_schedule(self) -> None:
+        from mrp_app.reports.schedule import register_task  # noqa: PLC0415
+
+        s = self._schedule()
+        if not (s.excel or s.pdf):
+            self.message.setText("Pick Excel, PDF or both.")
+            return
+        self.book.upsert(s)
+        ok, msg = register_task(s)
+        self.message.setText(f"Scheduled {s.describe()}." if ok else f"Saved, but not scheduled: {msg}")
+        self._refresh_list()
+
+    def delete_schedule(self) -> None:
+        from mrp_app.reports.schedule import unregister_task  # noqa: PLC0415
+
+        name = self.name.text().strip()
+        if self.book.get(name) is None:
+            self.message.setText(f"No schedule named '{name}'.")
+            return
+        unregister_task(name)
+        self.book.remove(name)
+        self.message.setText(f"Deleted '{name}' and its scheduled task.")
+        self._refresh_list()
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        self.book = type(self.book).load(self.book.path)  # pick up results of scheduled runs
+        self._refresh_list()
+
+
+# ---------------------------------------------------------------------------------
 class SettingsPage(Page):
     title = "Settings"
     subtitle = ("Defaults used when the item master has no value. Item-level lead time, service level, "

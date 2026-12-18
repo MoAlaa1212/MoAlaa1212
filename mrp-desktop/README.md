@@ -32,6 +32,7 @@ and WMS gaps on one page.
 | Forecast | Next-month and 3-month demand per item: seasonal with 2+ years of history, damped trend, or average; with forecast accuracy. Reorder points plan on it ([screenshot](docs/screens/forecast.png)) |
 | Suppliers & lead time | Real lead time from PO order dates to receipts, supplier on-time %, fill rate, late open POs; measured lead time and its spread feed safety stock ([screenshot](docs/screens/suppliers.png)) |
 | Expiry & batches | Stock per batch with expiry status (expired, expiring soon, warning), value at risk when batches are used first-expired-first-out at current demand, and FEFO alerts for issues taken from a newer batch ([screenshot](docs/screens/expiry.png)) |
+| Reports | The inventory control pack as an Excel workbook (every list) and a PDF summary; run now or schedule daily, weekly or monthly with Windows Task Scheduler ([screenshot](docs/screens/reports.png)) |
 | Data / Settings | Imports with history; thresholds for reorder, movement classes and tolerances |
 
 Details:
@@ -89,6 +90,16 @@ Column choices are in `mapping_profile.json` and errors in `mrp-analyzer.log` in
 folder. Uninstalling or updating the app keeps this folder. Data from older versions in
 `Documents\MRP Analyzer` is moved over on first start. *File → Open workspace…* opens or
 creates another database file, for example one per company.
+
+### Scheduled reports
+
+On the *Reports* page, name a report, choose how often and when, a folder, and Excel,
+PDF or both, then *Save and schedule*. The app registers a task in Windows Task
+Scheduler under *ReThinking MRP* that runs `MRP.exe --report "<name>"` while you are
+signed in, even with the app closed. Each run saves `<name> YYYY-MM-DD HHMM.xlsx/.pdf`,
+keeps the newest ones you chose, and shows its result on the Reports page. Point the
+folder at OneDrive or a shared drive to share the reports automatically. Scheduled runs
+use the default Settings thresholds.
 
 ### Shared SQL Server (several users)
 
