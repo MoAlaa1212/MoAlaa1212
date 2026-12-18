@@ -36,7 +36,7 @@ def test_semicolon_decimal_comma_and_arabic_encoding(tmp_path):
 
 def test_missing_required_column_is_reported(tmp_path, profile):
     f = tmp_path / "bad.csv"
-    f.write_text("Item No,Quantity\nA,1\n")
+    f.write_text("Item No,Quantity\nA,1\n", encoding="utf-8")
     with pytest.raises(ImportError_, match="warehouse"):
         import_file(f, "movements", profile)
 

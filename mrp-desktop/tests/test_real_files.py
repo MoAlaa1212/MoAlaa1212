@@ -54,7 +54,7 @@ def test_excel_date_cells_keep_month_and_day(tmp_path, empty_profile):
 
 def test_excel_serial_and_dayfirst_text_dates(tmp_path, empty_profile):
     f = tmp_path / "m.csv"
-    f.write_text("Date,Item,Warehouse,Qty,Type\n46174,A,W,1,Sale\n05/11/2026,A,W,1,Sale\n")
+    f.write_text("Date,Item,Warehouse,Qty,Type\n46174,A,W,1,Sale\n05/11/2026,A,W,1,Sale\n", encoding="utf-8")
     r = import_file(f, "movements", empty_profile)
     assert [d.strftime("%Y-%m-%d") for d in r.data["date"]] == ["2026-06-01", "2026-11-05"]
 
@@ -80,7 +80,7 @@ def test_odoo_moves_from_to_locations(tmp_path, empty_profile):
 
 def test_unknown_layout_asks_for_mapping_then_imports(tmp_path, empty_profile):
     f = tmp_path / "odd.csv"
-    f.write_text("Col A,Col B,Col C\nX1,S1,4\n")
+    f.write_text("Col A,Col B,Col C\nX1,S1,4\n", encoding="utf-8")
     with pytest.raises(MappingNeeded) as exc:
         import_file(f, "on_hand", empty_profile)
     assert set(exc.value.preview.missing_required) == {"item_code", "warehouse", "quantity"}
@@ -91,7 +91,7 @@ def test_unknown_layout_asks_for_mapping_then_imports(tmp_path, empty_profile):
 
 def test_preview_guesses_movement_codes(tmp_path, empty_profile):
     f = tmp_path / "m.csv"
-    f.write_text("Date,Item,Warehouse,Qty,Type\n01/11/2026,A,W,1,صرف\n01/11/2026,A,W,1,Purchase\n01/11/2026,A,W,1,ZZ\n")
+    f.write_text("Date,Item,Warehouse,Qty,Type\n01/11/2026,A,W,1,صرف\n01/11/2026,A,W,1,Purchase\n01/11/2026,A,W,1,ZZ\n", encoding="utf-8")
     p = preview_file(f, "movements", empty_profile)
     assert p.movement_codes == {"صرف": "issue", "Purchase": "receipt", "ZZ": None}
 
