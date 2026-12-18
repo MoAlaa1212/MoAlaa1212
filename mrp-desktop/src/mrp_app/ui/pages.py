@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrp_app.analysis.consumption import DIMENSIONS, NOT_SET
 from mrp_app.analysis.engine import MOVEMENT_CLASSES, Analysis, Settings
 from mrp_app.analysis.reconcile import GAP_ORDER
 from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, STATUS_COLORS
@@ -606,10 +607,16 @@ class HealthPage(Page):
 class ConsumptionPage(Page):
     title = "Consumption"
     subtitle = ("Demand per warehouse (issues + transfers out − returns) and company-wide "
-                "(issues − returns; internal transfers excluded).")
+                "(issues − returns; internal transfers excluded), and who consumed it: cost center, "
+                "department, work order, sales order or customer.")
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.tabs = QTabWidget()
+        # By item
+        item_tab = QWidget()
+        il = QVBoxLayout(item_tab)
+        il.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
         self.level = QComboBox()
         self.level.addItems(LEVELS)
@@ -617,17 +624,65 @@ class ConsumptionPage(Page):
         row.addWidget(QLabel("Level:"))
         row.addWidget(self.level)
         row.addStretch()
-        self.lay.addLayout(row)
+        il.addLayout(row)
         split = QSplitter(Qt.Vertical)
         self.summary = self.table(("warehouse",))
         self.monthly = self.table(("warehouse",))
         split.addWidget(self.summary)
         split.addWidget(self.monthly)
-        self.lay.addWidget(split, 1)
+        il.addWidget(split, 1)
+        self.tabs.addTab(item_tab, "By item")
+
+        # By cost center / order / customer
+        dim_tab = QWidget()
+        dl = QVBoxLayout(dim_tab)
+        dl.setContentsMargins(0, 8, 0, 0)
+        row = QHBoxLayout()
+        self.dim = QComboBox()
+        self.dim.currentIndexChanged.connect(self._refresh_dim)
+        row.addWidget(QLabel("Group by:"))
+        row.addWidget(self.dim)
+        self.dim_note = QLabel()
+        self.dim_note.setObjectName("PageSubtitle")
+        row.addWidget(self.dim_note)
+        row.addStretch()
+        dl.addLayout(row)
+        top = QSplitter(Qt.Horizontal)
+        chart_card = Card()
+        self.dim_title = section_title("Top 10 by consumption value")
+        chart_card.body.addWidget(self.dim_title)
+        self.dim_chart = BarChart()
+        chart_card.body.addWidget(self.dim_chart)
+        self.dim_summary = self.table()
+        self.dim_summary.view.doubleClicked.connect(self._drill)
+        top.addWidget(chart_card)
+        top.addWidget(self.dim_summary)
+        top.setSizes([420, 780])
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(top)
+        bottom = QTabWidget()
+        self.dim_items = self.table(("group",))
+        self.dim_monthly = self.table()
+        bottom.addTab(self.dim_items, "Items per group (double-click a group above)")
+        bottom.addTab(self.dim_monthly, "Month by month")
+        split.addWidget(bottom)
+        split.setSizes([380, 320])
+        dl.addWidget(split, 1)
+        self.tabs.addTab(dim_tab, "By cost center / order")
+        self.lay.addWidget(self.tabs, 1)
 
     def update_analysis(self, a):
         super().update_analysis(a)
         self._refresh()
+        current = self.dim.currentData()
+        self.dim.blockSignals(True)
+        self.dim.clear()
+        for k in a.dimensions:
+            self.dim.addItem(DIMENSIONS[k], k)
+        self.dim.blockSignals(False)
+        if current in a.dimensions:
+            self.dim.setCurrentIndex(a.dimensions.index(current))
+        self._refresh_dim()
 
     def _refresh(self):
         if not self.analysis:
@@ -637,8 +692,41 @@ class ConsumptionPage(Page):
         self.summary.set_frame(a.cons_warehouse if wh else a.cons_company)
         self.monthly.set_frame(a.monthly_warehouse if wh else a.monthly_company)
 
+    def _refresh_dim(self):
+        if not self.analysis:
+            return
+        dim = self.dim.currentData()
+        if not dim:
+            self.dim_note.setText("The movement log has no cost center, department, work order, sales order or "
+                                  "customer columns. Map them when importing movements.")
+            for t in (self.dim_summary, self.dim_items, self.dim_monthly):
+                t.set_frame(pd.DataFrame())
+            self.dim_chart.set_data([], [])
+            return
+        self.dim_note.setText("")
+        r = self.analysis.consumption_by(dim)
+        label = DIMENSIONS[dim]
+        self.dim_summary.set_frame(r["summary"].rename(columns={"group": label}))
+        self.dim_items.set_frame(r["items"])
+        self.dim_monthly.set_frame(r["monthly"].rename(columns={"group": label}))
+        top = r["summary"][r["summary"]["group"] != NOT_SET].head(10)
+        weight = "value" if top["value"].abs().sum() > 0 else "total_qty"
+        self.dim_title.setText(f"Top 10 {label.lower()}s by consumption {'value' if weight == 'value' else 'quantity'}")
+        self.dim_chart.set_data([str(g)[:10] for g in top["group"]], [float(v) for v in top[weight]])
+
+    def _drill(self, index):
+        df = self.dim_summary.model.frame()
+        if df.empty:
+            return
+        row = self.dim_summary.proxy.mapToSource(index).row()
+        self.dim_items.set_filter("group", str(df.iloc[row, 0]))
+
     def export_frames(self):
-        return {"Consumption": self.summary.frame(), "Monthly": self.monthly.frame()}
+        out = {"Consumption": self.summary.frame(), "Monthly": self.monthly.frame()}
+        if self.dim.currentData():
+            out.update({"By " + self.dim.currentText(): self.dim_summary.frame(),
+                        "Items per group": self.dim_items.frame()})
+        return out
 
 
 # ---------------------------------------------------------------------------------

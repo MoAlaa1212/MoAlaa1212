@@ -13,7 +13,12 @@ import numpy as np
 import pandas as pd
 
 from mrp_app.analysis.classification import ClassParams, movement_class, xyz_class
-from mrp_app.analysis.consumption import consumption_summary, monthly_consumption
+from mrp_app.analysis.consumption import (
+    available_dimensions,
+    consumption_by,
+    consumption_summary,
+    monthly_consumption,
+)
 from mrp_app.analysis.expiry import ExpiryParams, batch_stock, expiry_analysis, fefo_violations
 from mrp_app.analysis.forecast import ForecastParams, forecast_items
 from mrp_app.analysis.lead_time import LeadTimeParams, lead_time_stats, planning_lead_times, po_lines
@@ -82,6 +87,8 @@ class Analysis:
         self.cons_company = consumption_summary(self.movements, "company")
         self.monthly_warehouse = monthly_consumption(self.movements, "warehouse")
         self.monthly_company = monthly_consumption(self.movements, "company")
+        self.dimensions = available_dimensions(self.movements)
+        self._by_dimension: dict[str, dict[str, pd.DataFrame]] = {}
         demand = self.rec_warehouse[["item_code", "warehouse"]].assign(
             planning_daily=self.rec_warehouse["forecast_daily"].fillna(self.rec_warehouse["avg_daily"]))
         self.batches = expiry_analysis(batch_stock(self.movements, self.wms_stock), demand, self.items,
@@ -202,6 +209,12 @@ class Analysis:
             "fefo_violations": len(self.fefo),
             "wms_match_rate": float((self.recon["gap_type"] == "MATCH").mean()) if not self.recon.empty else float("nan"),
         }
+
+    def consumption_by(self, dim: str) -> dict[str, pd.DataFrame]:
+        """Consumption by cost center / department / work order / sales order / customer."""
+        if dim not in self._by_dimension:
+            self._by_dimension[dim] = consumption_by(self.movements, dim, self._unit_cost())
+        return self._by_dimension[dim]
 
     def _unit_cost(self) -> pd.Series:
         if self.items.empty or "unit_cost" not in self.items:

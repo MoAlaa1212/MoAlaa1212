@@ -133,6 +133,12 @@ the Settings tab holds the defaults for items that don't have them.
   item master lead time and safety stock becomes
   z × √(L × σ_demand² + d² × σ_lead²).
 
+**Consumption by cost center / order** (`consumption.consumption_by`)
+- Company demand lines (issues − returns) grouped by cost center, department, work
+  order, sales order or customer, when the movement log has those columns. Lines
+  without a value are grouped as "(not set)".
+- Value = quantity × item master unit cost (quantity is used when there are no costs).
+
 **Expiry and FEFO** (`analysis/expiry.py`)
 - Batch stock from the WMS snapshot when it has lots, else net movements per lot.
   Expiry date from the WMS row, else from movement rows of the same lot.

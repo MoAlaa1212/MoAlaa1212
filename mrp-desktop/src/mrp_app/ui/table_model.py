@@ -30,7 +30,7 @@ HEADER_OVERRIDES = {
     "po_receipts": "PO receipts", "po_number": "PO number", "fefo_rank": "FEFO order",
 }
 PERCENT_COLUMNS = {"difference_pct", "trend_pct_month"}
-SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate"}
+SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate", "share", "share_of_group"}
 BOLD = QFont()
 BOLD.setBold(True)
 

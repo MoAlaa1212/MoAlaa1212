@@ -27,6 +27,7 @@ and WMS gaps on one page.
 | Replenishment | Safety stock, reorder point, suggested order qty per warehouse or company-wide, plus transfer-before-buying |
 | Stock health | Fast, slow, non-moving and dead stock with the value tied up in each ([screenshot](docs/screens/health.png)) |
 | Consumption | Demand per warehouse and company-wide, monthly table |
+| Consumption by cost center / order | Who consumed it: cost center, requesting department, work order, sales order or customer, with value, share, top item, month by month, and the items behind each group ([screenshot](docs/screens/consumption_by.png)) |
 | WMS vs ERP | Matches WMS stock (bins/lots) to ERP stock and lists every gap: quantity differences, missing in WMS, missing in ERP, unit mismatches, items not in the item master ([screenshot](docs/screens/wms.png)) |
 | Forecast | Next-month and 3-month demand per item: seasonal with 2+ years of history, damped trend, or average; with forecast accuracy. Reorder points plan on it ([screenshot](docs/screens/forecast.png)) |
 | Suppliers & lead time | Real lead time from PO order dates to receipts, supplier on-time %, fill rate, late open POs; measured lead time and its spread feed safety stock ([screenshot](docs/screens/suppliers.png)) |

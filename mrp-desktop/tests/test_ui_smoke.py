@@ -35,6 +35,10 @@ def test_every_page_renders(window):
     assert window.pages["forecast"].fc.model.rowCount() > 0
     assert window.pages["suppliers"].suppliers.model.rowCount() == 3
     assert window.pages["expiry"].fefo.model.rowCount() > 0
+    cons = window.pages["consumption"]
+    assert cons.dim.count() == 5 and cons.dim_summary.model.rowCount() == 3
+    cons._drill(cons.dim_summary.proxy.index(0, 0))
+    assert cons.dim_items.proxy.rowCount() == 2
 
 
 def test_forecast_settings_toggle(window):

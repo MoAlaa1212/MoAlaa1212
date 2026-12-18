@@ -72,8 +72,24 @@ for m in moves:
     m += ["", ""]
     if m[1] == "PK-2002" and m[2] == "CAI" and m[4] == "Sale" and m[0].endswith("/11/2026"):
         m[7], m[8] = "L2609", "30/06/2027"
+# Who used it: production and maintenance cost centers with work orders, customers
+# with sales orders. Separate random stream so quantities stay the same.
+dim_rng = random.Random(11)
+CUSTOMERS = ["Cairo Foods", "Delta Retail", "Alex Trading", "Red Sea Hotels"]
+for m in moves:
+    m += ["", "", "", "", ""]
+    if m[4] == "Consumption":
+        month = int(m[0][3:5])
+        if m[1].startswith("SP"):
+            m[9], m[10], m[11] = "CC-200 Maintenance", "Maintenance", f"WO-M{month:02}{dim_rng.randint(1, 3)}"
+        else:
+            m[9], m[10], m[11] = "CC-100 Production", "Production", f"WO-P{month:02}{dim_rng.randint(1, 4)}"
+    elif m[4] == "Sale":
+        m[9], m[10] = "CC-300 Sales", "Sales"
+        m[13] = dim_rng.choice(CUSTOMERS)
+        m[12] = f"SO-{m[0][3:5]}{CUSTOMERS.index(m[13]) + 1}"
 w("movements.csv", ["Posting Date", "Item No", "Location", "Quantity", "Entry Type", "Document No", "PO No",
-                    "Lot", "Expiry Date"], moves)
+                    "Lot", "Expiry Date", "Cost Center", "Request Dep.", "WO", "SO", "Customer"], moves)
 
 w("on_hand.csv", ["Item No", "Location", "Inventory", "As Of"], [
     ["RM-1001", "CAI", 90, "30/11/2026"], ["RM-1001", "ALX", 40, "30/11/2026"],

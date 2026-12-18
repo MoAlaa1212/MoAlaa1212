@@ -96,3 +96,71 @@ def monthly_consumption(movements: pd.DataFrame, level: Level = "warehouse") -> 
     pivot = df.pivot_table(index=keys, columns="month", values="demand", aggfunc="sum", fill_value=0)
     pivot.columns.name = None
     return pivot.reset_index()
+
+
+# ---------------------------------------------------------------------------------
+# Who consumed it: cost center, department, work order, sales order, customer.
+DIMENSIONS = {
+    "cost_center": "Cost center",
+    "department": "Requesting department",
+    "work_order": "Work order",
+    "sales_order": "Sales order",
+    "customer": "Customer",
+}
+NOT_SET = "(not set)"
+
+
+def available_dimensions(movements: pd.DataFrame) -> list[str]:
+    """Dimensions the movement log actually fills in for some demand lines."""
+    if movements.empty:
+        return []
+    d = demand_lines(movements, "company")
+    return [k for k in DIMENSIONS if k in d.columns and d[k].notna().any()]
+
+
+def _dimension_lines(movements: pd.DataFrame, dim: str, unit_cost: pd.Series | None) -> pd.DataFrame:
+    d = demand_lines(movements, "company")
+    if dim not in d.columns:
+        d[dim] = None
+    d["group"] = d[dim].astype("string").str.strip().replace("", pd.NA).fillna(NOT_SET).astype(str)
+    cost = d["item_code"].map(unit_cost) if unit_cost is not None and len(unit_cost) else pd.Series(float("nan"), index=d.index)
+    d["value"] = d["demand"] * cost.astype(float).fillna(0.0)
+    d["month"] = d["date"].dt.to_period("M").astype(str)
+    return d
+
+
+def consumption_by(movements: pd.DataFrame, dim: str, unit_cost: pd.Series | None = None) -> dict[str, pd.DataFrame]:
+    """Company-wide consumption (issues - returns) grouped by `dim`.
+
+    Returns summary (one row per group), items (group x item) and monthly (value per
+    group and month)."""
+    empty = {"summary": pd.DataFrame(columns=["group", "lines", "items", "total_qty", "value", "share",
+                                              "avg_monthly_value", "top_item", "last_date"]),
+             "items": pd.DataFrame(columns=["group", "item_code", "lines", "total_qty", "value", "share_of_group"]),
+             "monthly": pd.DataFrame(columns=["group"])}
+    if movements.empty:
+        return empty
+    d = _dimension_lines(movements, dim, unit_cost)
+    if d.empty:
+        return empty
+    months = max(d["month"].nunique(), 1)
+    by_item = d.groupby(["group", "item_code"], as_index=False).agg(
+        lines=("demand", "size"), total_qty=("demand", "sum"), value=("value", "sum"))
+    has_value = by_item["value"].abs().sum() > 0
+    weight = "value" if has_value else "total_qty"
+    group_total = by_item.groupby("group")[weight].transform("sum")
+    by_item["share_of_group"] = (by_item[weight] / group_total.where(group_total != 0)).fillna(0.0)
+    by_item = by_item.sort_values(["group", weight], ascending=[True, False]).reset_index(drop=True)
+
+    top = by_item.loc[by_item.groupby("group")[weight].idxmax(), ["group", "item_code"]].set_index("group")["item_code"]
+    s = d.groupby("group").agg(lines=("demand", "size"), items=("item_code", "nunique"),
+                               total_qty=("demand", "sum"), value=("value", "sum"), last_date=("date", "max"))
+    total = s[weight].sum()
+    s["share"] = s[weight] / total if total else 0.0
+    s["avg_monthly_value"] = s["value"] / months
+    s["top_item"] = top.reindex(s.index)
+    s = s.sort_values(weight, ascending=False).reset_index()
+    monthly = d.pivot_table(index="group", columns="month", values=weight, aggfunc="sum", fill_value=0.0)
+    monthly = monthly.reindex(s["group"]).reset_index()
+    monthly.columns.name = None
+    return {"summary": s[empty["summary"].columns], "items": by_item[empty["items"].columns], "monthly": monthly}

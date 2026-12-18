@@ -39,4 +39,10 @@ for key, _, _ in NAV:
         win.open_item("RM-1001")
     app.processEvents()
     win.grab().save(str(out / f"{key}.png"))
+    if key == "consumption":
+        page = win.pages["consumption"]
+        page.tabs.setCurrentIndex(1)
+        app.processEvents()
+        win.grab().save(str(out / "consumption_by.png"))
+        page.tabs.setCurrentIndex(0)
 print("saved to", out)
