@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=ReThinking
+Description=Gold and black ReThinking boot screen
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/rethinking
+ScriptFile=/usr/share/plymouth/themes/rethinking/rethinking.script

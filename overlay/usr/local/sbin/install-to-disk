@@ -193,6 +193,8 @@ GRUB_TIMEOUT=3
 GRUB_DISTRIBUTOR="$OS"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 GRUB_CMDLINE_LINUX="$EXTRA_ARGS"
+GRUB_GFXMODE=1920x1080,1280x1024,1280x800,1024x768,800x600,auto
+GRUB_THEME=/usr/share/grub/themes/$ID/theme.txt
 EOF
 chroot "$TARGET" /bin/bash -e <<EOF
 update-initramfs -c -k "$KVER" >/dev/null

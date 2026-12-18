@@ -1,0 +1,13 @@
+[Configuration]
+ColorBackground=#09090A
+ColorForeground=#F8F6F0
+ColorCursor=#E1AB46
+ColorCursorUseDefault=FALSE
+ColorSelection=#09090A
+ColorSelectionBackground=#E1AB46
+ColorSelectionUseDefault=FALSE
+ColorBold=#E1AB46
+ColorBoldUseDefault=FALSE
+ColorPalette=#09090A;#c0504d;#8fa050;#E1AB46;#4f81bd;#a26cb1;#4fa3a5;#d8d4ca;#55555a;#e06666;#b5c97a;#f0c878;#7fa7d9;#c39bd3;#76c6c8;#F8F6F0
+FontName=Liberation Mono 11
+MiscDefaultGeometry=100x30

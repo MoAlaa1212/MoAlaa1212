@@ -1,0 +1,9 @@
+/* ReThinking brand colours on the dark Greybird theme. */
+@define-color theme_selected_bg_color #E1AB46;
+@define-color theme_selected_fg_color #09090A;
+@define-color selected_bg_color #E1AB46;
+@define-color selected_fg_color #09090A;
+@define-color theme_base_color #09090A;
+@define-color theme_bg_color #222225;
+@define-color theme_fg_color #F8F6F0;
+@define-color theme_text_color #F8F6F0;

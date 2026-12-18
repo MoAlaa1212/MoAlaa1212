@@ -15,6 +15,12 @@ Wi-Fi, NVMe/SATA/USB storage.
 
 ![ReThinking desktop edition](docs/desktop.png)
 
+The whole system follows the ReThinking brand guide: gold emblem on deep black.
+
+| Boot menu | Startup screen |
+|---|---|
+| ![Boot menu](docs/boot-menu.png) | ![Startup screen](docs/startup.png) |
+
 ## Two editions
 
 - **console**: a small text-mode system with networking (`nmtui` for Wi-Fi), disk tools and rescue tools.
@@ -125,6 +131,14 @@ Everything you would normally change lives in `config/`:
 - `config/packages-base.list` and `config/packages-desktop.list`: one package name per line, from Ubuntu's archive.
 - `overlay/`: any file here is copied into the system as-is. For example, `overlay/etc/motd`
   becomes `/etc/motd`.
+- `branding/`: the look, following the ReThinking brand guide (`branding/brand-guide.webp`):
+  the gold emblem on Midnight `#09090A`, Champagne gold `#E1AB46` highlights, Warm ivory
+  `#F8F6F0` text and Charcoal `#222225` panels, with Liberation Sans (same letter widths as
+  Arial). It covers the boot menu, the startup screen, the desktop wallpaper, the login
+  screen, window highlights, the terminal and the text prompt.
+  `python3 branding/make-branding.py` remakes the images. The emblem is cut out of the
+  guide into `branding/logo-source.png`; replace that file with a sharper transparent
+  PNG of the emblem and run the script again for crisper results on big screens.
 
 ## Testing without a USB stick
 

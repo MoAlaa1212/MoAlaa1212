@@ -108,6 +108,29 @@ VERSION_ID="$OS_VERSION"
 UBUNTU_CODENAME=$UBUNTU_SUITE
 EOF
 echo "$OS_NAME $OS_VERSION \\n \\l" > "$CHROOT/etc/issue"
+
+# Gold and black look (artwork made by branding/make-branding.py).
+B="$ROOT_DIR/branding"
+PLY="$CHROOT/usr/share/plymouth/themes/$OS_ID"
+mkdir -p "$PLY" "$CHROOT/usr/share/grub/themes/$OS_ID" "$CHROOT/usr/share/backgrounds/$OS_ID"
+cp "$B"/plymouth/*.png "$PLY/"
+sed "s/rethinking/$OS_ID/g" "$B/plymouth/rethinking.plymouth" > "$PLY/$OS_ID.plymouth"
+cp "$B/plymouth/rethinking.script" "$PLY/$OS_ID.script"
+sed -i "s/^ScriptFile=.*/ScriptFile=\/usr\/share\/plymouth\/themes\/$OS_ID\/$OS_ID.script/" "$PLY/$OS_ID.plymouth"
+chroot "$CHROOT" update-alternatives --install /usr/share/plymouth/themes/default.plymouth \
+  default.plymouth "/usr/share/plymouth/themes/$OS_ID/$OS_ID.plymouth" 200
+chroot "$CHROOT" update-alternatives --set default.plymouth "/usr/share/plymouth/themes/$OS_ID/$OS_ID.plymouth"
+cp "$B"/grub/* "$CHROOT/usr/share/grub/themes/$OS_ID/"
+cp "$B/wallpaper.png" "$B/logo.png" "$CHROOT/usr/share/backgrounds/$OS_ID/"
+# Gold welcome text and prompt.
+GOLD=$'\e[38;2;225;171;70m'; DIM=$'\e[38;2;225;171;70m'; RST=$'\e[0m'
+sed -i "1s/^/$GOLD/; \$s/\$/$RST/" "$CHROOT/etc/motd"
+cat >> "$CHROOT/etc/skel/.bashrc" <<'EOT'
+
+# ReThinking gold prompt
+PS1='\[\e[38;2;225;171;70m\]\u@\h\[\e[0m\]:\[\e[38;2;248;246;240m\]\w\[\e[0m\]\$ '
+EOT
+install -D -m 644 "$B/desktop/gtk.css" "$CHROOT/etc/skel/.config/gtk-3.0/gtk.css"
 # Live session user (created automatically at boot by casper, no password).
 printf 'export USERNAME="%s"\nexport USERFULLNAME="%s live user"\nexport HOST="%s"\nexport BUILD_SYSTEM="Ubuntu"\nexport FLAVOUR="%s"\n' \
   "$LIVE_USER" "$OS_NAME" "$HOSTNAME" "$OS_NAME" > "$CHROOT/etc/casper.conf"
@@ -128,15 +151,31 @@ if [[ $VARIANT == desktop ]]; then
   mkdir -p "$CHROOT/etc/lightdm/lightdm.conf.d"
   printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\nautologin-session=xfce\nuser-session=xfce\n' \
     "$LIVE_USER" > "$CHROOT/etc/lightdm/lightdm.conf.d/50-live-autologin.conf"
-  printf '[greeter]\nbackground=#1d2b3a\nindicators=~host;~spacer;~clock;~spacer;~power\n' \
-    > "$CHROOT/etc/lightdm/lightdm-gtk-greeter.conf"
+  sed "s/rethinking/$OS_ID/g" "$B/desktop/lightdm-gtk-greeter.conf" > "$CHROOT/etc/lightdm/lightdm-gtk-greeter.conf"
+  # XFCE's default backdrop path; image loaders go by content, not file name.
+  mkdir -p "$CHROOT/usr/share/backgrounds/xfce"
+  for f in xfce-shapes.svg xfce-verticals.png xfce-teal.jpg; do
+    cp "$B/wallpaper.png" "$CHROOT/usr/share/backgrounds/xfce/$f"
+  done
+  XS="$CHROOT/etc/xdg/xfce4/xfconf/xfce-perchannel-xml"
+  mkdir -p "$XS"
+  if [[ -f "$XS/xsettings.xml" ]]; then
+    sed -i 's/"Greybird"/"Greybird-dark"/; s/name="FontName" type="string" value="[^"]*"/name="FontName" type="string" value="Liberation Sans 10"/' "$XS/xsettings.xml"
+  fi
+  if [[ -f "$XS/xfwm4.xml" ]]; then
+    sed -i 's/name="theme" type="string" value="[^"]*"/name="theme" type="string" value="Greybird-dark"/' "$XS/xfwm4.xml"
+  else
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<channel name="xfwm4" version="1.0">\n  <property name="general" type="empty">\n    <property name="theme" type="string" value="Greybird-dark"/>\n  </property>\n</channel>\n' > "$XS/xfwm4.xml"
+  fi
+  install -D -m 644 "$B/desktop/terminalrc" "$CHROOT/etc/xdg/xfce4/terminal/terminalrc"
+  install -D -m 644 "$B/desktop/terminalrc" "$CHROOT/home/$LIVE_USER/.config/xfce4/terminal/terminalrc"
   # Make Firefox the default web browser in XFCE (file comes from xfce4-helpers).
   sed -i 's/^WebBrowser=.*/WebBrowser=firefox/' "$CHROOT/etc/xdg/xfce4/helpers.rc"
   grep -q '^WebBrowser=' "$CHROOT/etc/xdg/xfce4/helpers.rc" || echo 'WebBrowser=firefox' >> "$CHROOT/etc/xdg/xfce4/helpers.rc"
   # "Install" icon on the live desktop.
   install -D -m 755 "$CHROOT/usr/share/applications/install-to-disk.desktop" \
     "$CHROOT/home/$LIVE_USER/Desktop/install-to-disk.desktop"
-  chroot "$CHROOT" chown -R "$LIVE_USER:$LIVE_USER" "/home/$LIVE_USER/Desktop"
+  chroot "$CHROOT" chown -R "$LIVE_USER:$LIVE_USER" "/home/$LIVE_USER/Desktop" "/home/$LIVE_USER/.config"
   # Mark the launcher as trusted when the live session starts, so XFCE runs it
   # without an "untrusted launcher" warning. (This has to happen on the running
   # system: GVFS records the mark against the file's location there.)
@@ -167,20 +206,33 @@ else
   log "Reusing root filesystem from the last build"
 fi
 
-mkdir -p "$IMAGE/.disk" "$IMAGE/boot/grub"
+mkdir -p "$IMAGE/.disk" "$IMAGE/boot/grub/themes/$OS_ID"
+cp "$ROOT_DIR"/branding/grub/* "$IMAGE/boot/grub/themes/$OS_ID/"
 echo "$OS_NAME $OS_VERSION ($VARIANT) amd64" > "$IMAGE/.disk/info"
 touch "$IMAGE/$OS_ID.marker"
 
 cat > "$IMAGE/boot/grub/grub.cfg" <<EOF
 search --set=root --file /$OS_ID.marker
 insmod all_video
+insmod gfxterm
+insmod png
 serial --unit=0 --speed=115200
 terminal_input console serial
-terminal_output console serial
 set default=0
 set timeout=5
-set menu_color_normal=white/black
-set menu_color_highlight=black/light-cyan
+set menu_color_normal=light-gray/black
+set menu_color_highlight=black/yellow
+# An explicit list: with "auto" alone GRUB can pick a mode its fonts don't fit.
+set gfxmode=1920x1080,1280x1024,1280x800,1024x768,800x600,auto
+set gfxpayload=keep
+if loadfont /boot/grub/themes/$OS_ID/sans_16.pf2; then
+  loadfont /boot/grub/themes/$OS_ID/sans_20.pf2
+  terminal_output gfxterm serial
+  background_color "#222225"
+  set theme=/boot/grub/themes/$OS_ID/theme.txt
+else
+  terminal_output console serial
+fi
 
 # "persistent": on a USB stick, casper creates a partition labelled "writable"
 # in the free space after the OS on first boot and keeps all changes there.

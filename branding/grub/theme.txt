@@ -1,0 +1,52 @@
+# ReThinking boot menu: brand guide colours (Midnight, Champagne gold, Warm ivory).
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#09090A"
+terminal-font: "Liberation Sans Regular 16"
+# GRUB's text area (shown while the system loads) sits on the menu's card.
+terminal-left: "27%"
+terminal-top: "50%"
+terminal-width: "46%"
+terminal-height: "33%"
+
++ boot_menu {
+  left = 27%
+  top = 50%
+  width = 46%
+  height = 34%
+  item_font = "Liberation Sans Regular 20"
+  selected_item_font = "Liberation Sans Regular 20"
+  item_color = "#F8F6F0"
+  selected_item_color = "#09090A"
+  selected_item_pixmap_style = "select_*.png"
+  item_height = 40
+  item_padding = 14
+  item_spacing = 6
+  icon_width = 0
+  icon_height = 0
+  scrollbar = false
+}
+
++ label {
+  left = 0
+  top = 90%
+  width = 100%
+  height = 24
+  id = "__timeout__"
+  text = "Starting automatically in %d seconds"
+  align = "center"
+  color = "#E1AB46"
+  font = "Liberation Sans Regular 16"
+}
+
++ label {
+  left = 0
+  top = 94%
+  width = 100%
+  height = 24
+  text = "Use the arrow keys to choose, then press Enter"
+  align = "center"
+  color = "#8a8780"
+  font = "Liberation Sans Regular 16"
+}
