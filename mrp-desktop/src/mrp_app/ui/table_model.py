@@ -8,6 +8,7 @@ import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QFont
 
+from mrp_app.i18n import tr
 from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, ROW_ALERT, STATUS_COLORS
 
 BADGE_COLUMNS = {
@@ -35,8 +36,12 @@ BOLD = QFont()
 BOLD.setBold(True)
 
 
+# Columns whose values are codes the app writes (statuses, methods): shown translated.
+TRANSLATED_VALUES = {"method", "forecast_method", "lead_time_source", "demand_basis", "movement_class"}
+
+
 def header_label(name: str) -> str:
-    return HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize())
+    return tr(HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize()))
 
 
 class DataFrameModel(QAbstractTableModel):
@@ -66,6 +71,8 @@ class DataFrameModel(QAbstractTableModel):
         col = self._df.columns[index.column()]
         value = self._df.iat[index.row(), index.column()]
         if role == Qt.DisplayRole:
+            if isinstance(value, str) and (col in BADGE_COLUMNS or col in TRANSLATED_VALUES):
+                return tr(value)
             return self._format(value, col)
         if role == Qt.UserRole:  # raw value, used for sorting
             if isinstance(value, pd.Timestamp):

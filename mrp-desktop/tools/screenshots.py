@@ -14,11 +14,19 @@ from mrp_app.importing.importer import import_file  # noqa: E402
 from mrp_app.importing.mapping import MappingProfile  # noqa: E402
 from mrp_app.storage.db import Store  # noqa: E402
 from mrp_app.ui.main_window import NAV, MainWindow  # noqa: E402
-from mrp_app.ui.style import QSS  # noqa: E402
+from mrp_app.ui.style import QSS, RTL_QSS  # noqa: E402
 
 app = QApplication([])
+if os.environ.get("MRP_LANG") == "ar":  # Arabic, right to left: saved as <page>-ar.png
+    from PySide6.QtCore import Qt
+
+    from mrp_app.i18n import set_language
+
+    set_language("ar")
+    app.setLayoutDirection(Qt.RightToLeft)
+SUFFIX = "-ar" if os.environ.get("MRP_LANG") == "ar" else ""
 app.setStyle("Fusion")
-app.setStyleSheet(QSS)
+app.setStyleSheet(QSS + (RTL_QSS if SUFFIX else ""))
 profile = MappingProfile.load(ROOT / "mapping_profiles" / "default.json")
 store = Store()
 for t in ("items", "movements", "on_hand", "open_orders", "wms_stock", "purchase_orders"):
@@ -38,11 +46,11 @@ for key, _, _ in NAV:
     if key == "item360":
         win.open_item("RM-1001")
     app.processEvents()
-    win.grab().save(str(out / f"{key}.png"))
+    win.grab().save(str(out / f"{key}{SUFFIX}.png"))
     if key == "consumption":
         page = win.pages["consumption"]
         page.tabs.setCurrentIndex(1)
         app.processEvents()
-        win.grab().save(str(out / "consumption_by.png"))
+        win.grab().save(str(out / f"consumption_by{SUFFIX}.png"))
         page.tabs.setCurrentIndex(0)
 print("saved to", out)

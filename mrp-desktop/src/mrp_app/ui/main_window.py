@@ -30,12 +30,13 @@ from PySide6.QtWidgets import (
 
 from mrp_app import __version__
 from mrp_app.analysis.engine import Analysis, Settings
+from mrp_app.i18n import LANGUAGES, is_rtl, language, load_language, save_language, set_language, tr, translate_tree
 from mrp_app.importing.importer import ImportError_, MappingNeeded, import_file, preview_file
 from mrp_app.importing.mapping import MappingProfile
 from mrp_app.storage.db import AlreadyImported, Store
 from mrp_app.ui import pages as P
 from mrp_app.ui.mapping_dialog import MappingDialog
-from mrp_app.ui.style import QSS
+from mrp_app.ui.style import QSS, RTL_QSS
 from mrp_app.ui.worker import Background
 
 APP_NAME = "MRP"
@@ -82,6 +83,10 @@ def app_dir() -> Path:
 
 def default_workspace() -> Path:
     return app_dir() / "workspace.db"
+
+
+def settings_path() -> Path:
+    return app_dir() / "settings.json"
 
 
 def database_config_path() -> Path:
@@ -164,7 +169,7 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         self.nav.setObjectName("Sidebar")
         for key, label, icon in NAV:
-            it = QListWidgetItem(label)
+            it = QListWidgetItem(tr(label))
             it.setData(Qt.UserRole, key)
             self.nav.addItem(it)
         side_lay.addWidget(self.nav, 1)
@@ -241,6 +246,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.busy_label)
         self.statusBar().addPermanentWidget(self.busy)
         self.background.busy_changed.connect(self._set_busy)
+        translate_tree(self)
         self.nav.setCurrentRow(0)
         self.refresh()
 
@@ -268,6 +274,13 @@ class MainWindow(QMainWindow):
                 act.setShortcut(key)
             act.triggered.connect(slot)
             m.addAction(act)
+        lang = self.menuBar().addMenu("Language")
+        for code, name in LANGUAGES.items():
+            act = QAction(name, self)
+            act.setCheckable(True)
+            act.setChecked(code == language())
+            act.triggered.connect(lambda _=False, c=code: self.set_language(c))
+            lang.addAction(act)
         find = QAction(self)
         find.setShortcut(QKeySequence.Find)
         find.triggered.connect(lambda: (self.search.setFocus(), self.search.selectAll()))
@@ -387,6 +400,16 @@ class MainWindow(QMainWindow):
             self.store = Store(path)
             self.refresh()
 
+    def set_language(self, code: str) -> None:
+        save_language(settings_path(), code)
+        for act in self.menuBar().actions():
+            if act.menu() and act.menu().title() in ("Language", tr("Language")):
+                for a in act.menu().actions():
+                    a.setChecked(a.text() == LANGUAGES[code])
+        if code != language():
+            QMessageBox.information(self, APP_NAME, "Restart MRP to change the language.\n"
+                                    "أعد تشغيل MRP لتغيير اللغة.")
+
     def database_dialog(self) -> None:
         from mrp_app.storage.connection import DatabaseConfig, open_store  # noqa: PLC0415
         from mrp_app.ui.database_dialog import DatabaseDialog, server_is_empty  # noqa: PLC0415
@@ -480,7 +503,7 @@ class MainWindow(QMainWindow):
         completer.activated.connect(lambda _t: self._search_submit())
         self.search.setCompleter(completer)
         self.statusBar().showMessage(
-            f"{len(p):,} items · data up to {self.analysis.as_of:%Y-%m-%d} · workspace {self.store.path}"
+            tr(f"{len(p):,} items · data up to {self.analysis.as_of:%Y-%m-%d} · workspace {self.store.path}")
         )
 
 
@@ -497,7 +520,10 @@ def run(argv: list[str]) -> int:
         except (AttributeError, OSError):
             pass
     app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
+    set_language(load_language(settings_path()))
+    app.setStyleSheet(QSS + (RTL_QSS if is_rtl() else ""))
+    if is_rtl():
+        app.setLayoutDirection(Qt.RightToLeft)
     def excepthook(exc_type, exc, tb):
         import traceback
 

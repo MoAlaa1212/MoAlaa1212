@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrp_app.analysis.consumption import DIMENSIONS, NOT_SET
+from mrp_app.i18n import tr
 from mrp_app.analysis.engine import MOVEMENT_CLASSES, Analysis, Settings
 from mrp_app.analysis.reconcile import GAP_ORDER
 from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, STATUS_COLORS
@@ -146,7 +147,7 @@ class DashboardPage(Page):
 
         cs = a.class_summary()
         self.class_chart.set_data(
-            [c.title() for c in cs["movement_class"]], list(cs["stock_value"]),
+            [tr(c) if tr(c) != c else c.title() for c in cs["movement_class"]], list(cs["stock_value"]),
             [CLASS_COLORS.get(c, "#888") for c in cs["movement_class"]],
         )
         rs = a.recon_summary
@@ -154,7 +155,7 @@ class DashboardPage(Page):
             self.gap_chart.set_data([], [])
         else:
             self.gap_chart.set_data(
-                [CHART_GAP_LABELS.get(g, g) for g in rs["gap_type"]], list(rs["lines"]),
+                [tr(CHART_GAP_LABELS.get(g, g)) for g in rs["gap_type"]], list(rs["lines"]),
                 [GAP_COLORS.get(g, "#888") for g in rs["gap_type"]],
             )
         rec = a.rec_warehouse
@@ -292,8 +293,10 @@ class Item360Page(Page):
         self.cards["cover"].set("∞" if math.isinf(cover) else f"{cover:,.0f} days",
                                 f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
         src = p.get("lead_time_source", "")
-        lead_note = {"measured": f"measured from {int(p['po_receipts'])} receipts",
-                     "item master": "from the item master", "default": "default (no data)"}.get(src, "")
+        if src == "measured":
+            lead_note = f"measured from {int(p['po_receipts'])} receipts"
+        else:
+            lead_note = {"item master": "from the item master", "default": "default (no data)"}.get(src, "")
         if src == "measured" and p.get("on_time_pct") == p.get("on_time_pct") and p.get("on_time_pct") is not None:
             lead_note += f" · on time {p['on_time_pct']:.0%}"
         self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"{lead_note} · reorder point {p['reorder_point']:,.0f}")
@@ -392,7 +395,7 @@ class ForecastPage(Page):
     def _refresh(self):
         if not self.analysis:
             return
-        lvl = LEVELS[self.level.currentText()]
+        lvl = list(LEVELS.values())[self.level.currentIndex()]
         df = self.analysis.forecast_warehouse if lvl == "warehouse" else self.analysis.forecast_company
         self.fc.set_frame(df.drop(columns=["seasonal"], errors="ignore"))
 
@@ -436,7 +439,7 @@ class ReplenishmentPage(Page):
     def _refresh(self):
         if not self.analysis:
             return
-        lvl = LEVELS[self.level.currentText()]
+        lvl = list(LEVELS.values())[self.level.currentIndex()]
         self.rec.set_frame(self.analysis.rec_warehouse if lvl == "warehouse" else self.analysis.rec_company)
         self.transfers.set_frame(self.analysis.transfers)
 
@@ -678,7 +681,7 @@ class ConsumptionPage(Page):
         self.dim.blockSignals(True)
         self.dim.clear()
         for k in a.dimensions:
-            self.dim.addItem(DIMENSIONS[k], k)
+            self.dim.addItem(tr(DIMENSIONS[k]), k)
         self.dim.blockSignals(False)
         if current in a.dimensions:
             self.dim.setCurrentIndex(a.dimensions.index(current))
@@ -687,7 +690,7 @@ class ConsumptionPage(Page):
     def _refresh(self):
         if not self.analysis:
             return
-        wh = LEVELS[self.level.currentText()] == "warehouse"
+        wh = list(LEVELS.values())[self.level.currentIndex()] == "warehouse"
         a = self.analysis
         self.summary.set_frame(a.cons_warehouse if wh else a.cons_company)
         self.monthly.set_frame(a.monthly_warehouse if wh else a.monthly_company)
@@ -706,12 +709,12 @@ class ConsumptionPage(Page):
         self.dim_note.setText("")
         r = self.analysis.consumption_by(dim)
         label = DIMENSIONS[dim]
-        self.dim_summary.set_frame(r["summary"].rename(columns={"group": label}))
+        self.dim_summary.set_frame(r["summary"].rename(columns={"group": tr(label)}))
         self.dim_items.set_frame(r["items"])
-        self.dim_monthly.set_frame(r["monthly"].rename(columns={"group": label}))
+        self.dim_monthly.set_frame(r["monthly"].rename(columns={"group": tr(label)}))
         top = r["summary"][r["summary"]["group"] != NOT_SET].head(10)
         weight = "value" if top["value"].abs().sum() > 0 else "total_qty"
-        self.dim_title.setText(f"Top 10 {label.lower()}s by consumption {'value' if weight == 'value' else 'quantity'}")
+        self.dim_title.setText(tr(f"Top 10 {label.lower()}s by consumption {'value' if weight == 'value' else 'quantity'}"))
         self.dim_chart.set_data([str(g)[:10] for g in top["group"]], [float(v) for v in top[weight]])
 
     def _drill(self, index):
@@ -724,7 +727,7 @@ class ConsumptionPage(Page):
     def export_frames(self):
         out = {"Consumption": self.summary.frame(), "Monthly": self.monthly.frame()}
         if self.dim.currentData():
-            out.update({"By " + self.dim.currentText(): self.dim_summary.frame(),
+            out.update({"By " + DIMENSIONS[self.dim.currentData()]: self.dim_summary.frame(),
                         "Items per group": self.dim_items.frame()})
         return out
 

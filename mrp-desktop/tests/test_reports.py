@@ -97,3 +97,13 @@ def test_cli_runs_a_saved_schedule(monkeypatch, tmp_path, profile, sample_dir, q
     s = ScheduleBook.load(tmp_path / "reports.json").get("Nightly")
     assert s.last_result.startswith("OK") and s.last_run
     assert run_scheduled_report("Missing") == 2
+
+
+@pytest.mark.parametrize("tables", [(), ("movements", "on_hand")])
+def test_pack_with_little_data(tables, profile, sample_dir, tmp_path, qapp):
+    store = Store()
+    for t in tables:
+        store.save(import_file(sample_dir / f"{t}.csv", t, profile))
+    a = analysis_from_store(store)
+    assert build_excel(a, tmp_path / "r.xlsx").exists()
+    assert build_pdf(a, tmp_path / "r.pdf").exists()

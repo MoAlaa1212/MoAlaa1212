@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from mrp_app.i18n import translate_tree
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -81,6 +83,7 @@ class DatabaseDialog(QDialog):
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
 
+        translate_tree(self)
         self.local.toggled.connect(self._mode)
         (self.server if config.kind == "sqlserver" else self.local).setChecked(True)
         self._mode()

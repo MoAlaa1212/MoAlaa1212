@@ -149,3 +149,9 @@ QToolTip {{ background: {CHARCOAL}; color: {IVORY}; border: 1px solid {GOLD_DARK
 QMessageBox {{ background: {MIDNIGHT}; }}
 QCompleter, QListView {{ background: {SURFACE}; color: {IVORY}; }}
 """
+
+# Arabic: letter spacing breaks the joined letters, so it is switched off.
+RTL_QSS = """
+#BrandTag, #PageEyebrow, #CardTitle { letter-spacing: 0px; }
+#CardTitle { font-size: 9pt; }
+"""

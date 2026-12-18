@@ -7,6 +7,8 @@ file's movement codes so each can be mapped to a movement type.
 
 from __future__ import annotations
 
+from mrp_app.i18n import translate_tree
+
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -87,6 +89,7 @@ class MappingDialog(QDialog):
         self.boxes: dict[str, QComboBox] = {}
         for canon in spec.columns:
             box = QComboBox()
+            box.setProperty("no_tr", True)
             box.addItem(NOT_IN_FILE, "")
             for h in preview.headers:
                 box.addItem(h, h)
@@ -139,6 +142,7 @@ class MappingDialog(QDialog):
         self.error = QLabel()
         self.error.setStyleSheet("color: #EB5757;")
         lay.addWidget(self.error)
+        translate_tree(self)
 
     def _accept(self) -> None:
         spec = TABLES[self.table]

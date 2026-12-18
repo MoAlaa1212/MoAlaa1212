@@ -160,7 +160,8 @@ def consumption_by(movements: pd.DataFrame, dim: str, unit_cost: pd.Series | Non
     s["avg_monthly_value"] = s["value"] / months
     s["top_item"] = top.reindex(s.index)
     s = s.sort_values(weight, ascending=False).reset_index()
-    monthly = d.pivot_table(index="group", columns="month", values=weight, aggfunc="sum", fill_value=0.0)
+    monthly = d.pivot_table(index="group", columns="month", values="value" if has_value else "demand",
+                            aggfunc="sum", fill_value=0.0)
     monthly = monthly.reindex(s["group"]).reset_index()
     monthly.columns.name = None
     return {"summary": s[empty["summary"].columns], "items": by_item[empty["items"].columns], "monthly": monthly}

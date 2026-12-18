@@ -91,6 +91,13 @@ folder. Uninstalling or updating the app keeps this folder. Data from older vers
 `Documents\MRP Analyzer` is moved over on first start. *File → Open workspace…* opens or
 creates another database file, for example one per company.
 
+### Arabic
+
+*Language → العربية* switches the whole interface to Arabic, right to left (menus,
+pages, cards, column headers and statuses), after a restart. Item codes, descriptions and
+other data are shown as imported. Reports stay in English for now.
+([screenshot](docs/screens/dashboard-ar.png))
+
 ### Scheduled reports
 
 On the *Reports* page, name a report, choose how often and when, a folder, and Excel,

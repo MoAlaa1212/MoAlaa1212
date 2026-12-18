@@ -161,3 +161,27 @@ def test_reports_page_run_now(window, tmp_path):
     page.pdf.setChecked(False)
     paths = page.run_now()
     assert len(paths) == 1 and paths[0].suffix == ".xlsx" and paths[0].exists()
+
+
+def test_every_page_with_only_movements_and_stock(profile, sample_dir):
+    """A user who has imported just the two basic exports: nothing may crash."""
+    app = QApplication.instance() or QApplication([])
+    store = Store()
+    for table in ("movements", "on_hand"):
+        store.save(import_file(sample_dir / f"{table}.csv", table, profile))
+    win = MainWindow(store, profile, background=False)
+    for key, _, _ in NAV:
+        win.go(key)
+    win.open_item("RM-1001")
+    assert win.pages["item360"].current == "RM-1001"
+    win.close()
+    app.processEvents()
+
+
+def test_empty_workspace_opens(profile):
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow(Store(), profile, background=False)
+    for key, _, _ in NAV:
+        win.go(key)
+    win.close()
+    app.processEvents()
