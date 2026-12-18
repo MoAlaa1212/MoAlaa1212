@@ -1,6 +1,6 @@
-# NovaOS: a live operating system you boot from a USB stick
+# ReThinking: a live operating system you boot from a USB stick
 
-NovaOS is a Linux operating system that runs straight from a USB stick, so you don't
+ReThinking is a Linux operating system that runs straight from a USB stick, so you don't
 have to install anything on the computer. It is built on the Ubuntu 24.04 LTS kernel
 and packages. That gives it drivers for most PCs and laptops: Intel/AMD/NVIDIA graphics,
 Wi-Fi, NVMe/SATA/USB storage.
@@ -13,7 +13,7 @@ Wi-Fi, NVMe/SATA/USB storage.
 | ARM devices (Raspberry Pi, Apple M-series, phones) | ❌ Not supported. They need a separate ARM build |
 | Secure Boot | Turn Secure Boot **off** in the firmware settings (the GRUB used here is unsigned) |
 
-![NovaOS desktop edition](docs/desktop.png)
+![ReThinking desktop edition](docs/desktop.png)
 
 ## Two editions
 
@@ -53,7 +53,7 @@ The ISO is written to `out/`, with a `.sha256` checksum next to it.
 - **Linux**: find the stick with `lsblk` (for example `/dev/sdb`), then run:
 
 ```bash
-sudo dd if=out/novaos-0.1-desktop-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=out/rethinking-0.1-desktop-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
 - **Ventoy**: just copy the `.iso` file onto a Ventoy stick. Saving your files needs
@@ -64,7 +64,7 @@ sudo dd if=out/novaos-0.1-desktop-amd64.iso of=/dev/sdX bs=4M status=progress co
 1. Plug in the USB stick and restart the computer.
 2. Open the boot menu. The key depends on the maker: **F12** (Dell, Lenovo), **F9** (HP),
    **F8** (ASUS), **F11** (MSI), **Esc**, or **Option** on a Mac.
-3. Pick the USB stick. The NovaOS menu appears:
+3. Pick the USB stick. The ReThinking menu appears:
    - **saves your files and settings**: the normal boot, chosen automatically after 5 seconds.
    - **fresh session, nothing saved**: starts clean and ignores what you saved before. Useful on a
      computer you don't trust, or if something you changed stopped the system from working.
@@ -72,11 +72,11 @@ sudo dd if=out/novaos-0.1-desktop-amd64.iso of=/dev/sdX bs=4M status=progress co
    - **load into RAM**: copies the system into memory, so you can unplug the USB stick. Nothing is saved.
    - **text console, serial**: for servers and debugging.
 
-You are logged in automatically as the user `nova`, which has no password and can use `sudo`.
+You are logged in automatically as the user `rethink`, which has no password and can use `sudo`.
 
 ## Saving your files (persistence)
 
-The first time you start NovaOS from a USB stick, it creates a partition named `writable`
+The first time you start ReThinking from a USB stick, it creates a partition named `writable`
 in the stick's free space. This takes a few seconds. From then on, everything you change
 is kept there: your files, settings, Wi‑Fi passwords and programs you install with `apt`.
 It works the same on every computer you plug the stick into.
@@ -91,18 +91,18 @@ It works the same on every computer you plug the stick into.
 
 ## Installing on the computer's disk
 
-You can also install NovaOS on a computer's internal disk, so it starts without the USB stick.
+You can also install ReThinking on a computer's internal disk, so it starts without the USB stick.
 
-1. Start NovaOS from the USB stick.
+1. Start ReThinking from the USB stick.
 2. Start the installer:
-   - **desktop**: double-click **Install NovaOS** on the desktop, or find it under Applications → System.
+   - **desktop**: double-click **Install ReThinking** on the desktop, or find it under Applications → System.
    - **console**: run `sudo install-to-disk`.
 3. Answer the questions: which disk to use, your name, username, password, computer name and time zone.
 4. Confirm. **The whole disk is erased.** Copying takes a few minutes.
 5. Shut down, remove the USB stick, and start the computer.
 
 What you get:
-- A normal installed system with your own user and password. The live `nova` user, auto-login
+- A normal installed system with your own user and password. The live `rethink` user, auto-login
   and the live-boot parts are removed.
 - The disk boots on both **UEFI** and **legacy BIOS** computers, so you can move it to another machine.
 - A 2 GB swap file. Kernel updates through `sudo apt upgrade` keep working.
@@ -129,7 +129,7 @@ Everything you would normally change lives in `config/`:
 ## Testing without a USB stick
 
 ```bash
-qemu-system-x86_64 -m 2048 -enable-kvm -cdrom out/novaos-0.1-console-amd64.iso
+qemu-system-x86_64 -m 2048 -enable-kvm -cdrom out/rethinking-0.1-console-amd64.iso
 ```
 
 For UEFI, add `-bios /usr/share/ovmf/OVMF.fd`.
@@ -138,7 +138,7 @@ For UEFI, add `-bios /usr/share/ovmf/OVMF.fd`.
 
 1. `debootstrap` downloads a minimal Ubuntu root filesystem.
 2. The packages, the kernel (`linux-generic` with firmware) and `casper` (the live-boot system) are installed inside it.
-3. The NovaOS name and settings are applied.
+3. The ReThinking name and settings are applied.
 4. The root filesystem is compressed into `casper/filesystem.squashfs`.
 5. `xorriso` produces a hybrid ISO with BIOS and UEFI boot loaders, in the same layout as
    Ubuntu's own ISOs. The system is partition 1 and the UEFI boot files are partition 2. The
