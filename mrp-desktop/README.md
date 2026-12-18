@@ -55,9 +55,11 @@ How each number is calculated is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Install (Windows)
 
-**From a build:** download the `mrp-analyzer-windows` artifact from the latest
-[MRP desktop app workflow run](../../actions/workflows/mrp-desktop.yml), unzip it, and run
-`MRP Analyzer.exe`. No Python needed.
+**Installer (recommended):** download `MRP-Setup` from the latest
+[MRP desktop app workflow run](../../actions/workflows/mrp-desktop.yml), unzip it and run
+`MRP-Setup.exe`. It installs for your user (no admin rights), puts an **MRP** shortcut
+with the ReThinking emblem on the desktop and in the Start menu, and adds an uninstaller
+under *Settings → Apps*. `MRP-portable` is the same app as a folder, run `MRP.exe` directly.
 
 **From source** (Python 3.11+):
 
@@ -69,11 +71,24 @@ pip install -e ".[dev]"
 python -m mrp_app
 ```
 
-Build the `.exe` yourself with `python packaging\build_exe.py` (output in `dist\MRP Analyzer\`).
+Build it yourself: `python packaging\build_exe.py` (app folder in `dist\MRP\`), then
+`iscc packaging\installer.iss` with [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`dist\MRP-Setup.exe`).
+
+## Where your data is saved
+
+Everything you import is stored in a SQLite database at
+`%LOCALAPPDATA%\MRP\workspace.db`, saved as each import finishes. Imports and
+recalculations run in the background, so the window stays responsive. Before every
+import the database is copied to `%LOCALAPPDATA%\MRP\backups\` (the newest 10 are kept).
+Column choices are in `mapping_profile.json` and errors in `mrp-analyzer.log` in the same
+folder. Uninstalling or updating the app keeps this folder. Data from older versions in
+`Documents\MRP Analyzer` is moved over on first start. *File → Open workspace…* opens or
+creates another database file, for example one per company.
 
 ## Try it with the sample data
 
-1. Start the app. Your workspace is created at `Documents\MRP Analyzer\workspace.db`.
+1. Start the app.
 2. On the **Data** tab, pick *Item master* and import `sample_data\items.csv`. Repeat for
    *Stock movements* (`movements.csv`), *ERP stock on hand* (`on_hand.csv`), *Open purchase
    orders* (`open_orders.csv`) and *WMS stock* (`wms_stock.csv`).
@@ -86,7 +101,7 @@ Pick what the file contains on the **Data** page and choose the file. A **Match
 columns** window shows the first rows and the column picked for each field. Columns
 are recognised by common names in English and Arabic (for example *Product Code*,
 *Item No*, *رقم الصنف*; *Inventoried Quantity*, *الكمية*), so usually you only check and
-click **Import**. Your choices are remembered in `Documents\MRP Analyzer\mapping_profile.json`.
+click **Import**. Your choices are remembered for next time.
 
 What the importer handles:
 
@@ -102,7 +117,7 @@ What the importer handles:
   thousands separators, currency text (`EGP 1,250.50`), `(12)` negatives, Arabic digits.
 
 If something can't be read, the import message says which rows and why, and any
-unexpected error is written to `Documents\MRP Analyzer\mrp-analyzer.log`.
+unexpected error is written to `%LOCALAPPDATA%\MRP\mrp-analyzer.log`.
 
 | Export you need | Minimum columns |
 |---|---|

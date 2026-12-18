@@ -25,7 +25,7 @@ for t in ("items", "movements", "on_hand", "open_orders", "wms_stock"):
     r = import_file(ROOT / "sample_data" / f"{t}.csv", t, profile)
     r.source = f"sample_data/{t}.csv"
     store.save(r)
-win = MainWindow(store, profile)
+win = MainWindow(store, profile, background=False)
 win.resize(1440, 900)
 win.show()
 out = ROOT / "docs" / "screens"

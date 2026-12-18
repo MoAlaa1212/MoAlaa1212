@@ -1,3 +1,3 @@
 """MRP and inventory analysis desktop app that complements an existing ERP."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -15,6 +15,7 @@ Load rules per table:
 from __future__ import annotations
 
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -71,16 +72,51 @@ class AlreadyImported(Exception):
 
 
 class Store:
+    """SQLite workspace. Safe to use from the app's background worker thread:
+    one connection, guarded by a lock, so only one operation runs at a time."""
+
     def __init__(self, path: str | Path = ":memory:"):
         self.path = str(path)
-        self.conn = sqlite3.connect(self.path)
+        self.lock = threading.RLock()
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        if self.path != ":memory:":
+            self.conn.execute("PRAGMA journal_mode=WAL")  # crash-safe, readers don't block
+            self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
 
     def close(self) -> None:
-        self.conn.close()
+        with self.lock:
+            self.conn.close()
+
+    def backup(self, folder: str | Path, keep: int = 10) -> Path | None:
+        """Copy the workspace to folder/workspace-YYYYmmdd-HHMMSS.db; keep the newest `keep`."""
+        if self.path == ":memory:":
+            return None
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"workspace-{datetime.now():%Y%m%d-%H%M%S}.db"
+        with self.lock, sqlite3.connect(target) as dst:
+            self.conn.backup(dst)
+        old = sorted(folder.glob("workspace-*.db"))[:-keep]
+        for f in old:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        return target
 
     def save(self, result: ImportResult) -> int:
-        """Persist an import. Returns the batch id."""
+        """Persist an import in one transaction. Returns the batch id."""
+        with self.lock:
+            try:
+                return self._save(result)
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def _save(self, result: ImportResult) -> int:
         cur = self.conn.cursor()
         exists = cur.execute(
             "SELECT id FROM import_batches WHERE table_name=? AND file_hash=?",
@@ -137,6 +173,10 @@ class Store:
     def load(self, table: str) -> pd.DataFrame:
         if table not in TABLES:
             raise ValueError(table)
+        with self.lock:
+            return self._load(table)
+
+    def _load(self, table: str) -> pd.DataFrame:
         cols = ",".join(STORED_MOVEMENT_COLUMNS if table == "movements" else TABLES[table].columns)
         df = pd.read_sql_query(f"SELECT {cols} FROM {table}", self.conn)
         for col in ("date", "snapshot_date", "due_date"):
@@ -145,8 +185,9 @@ class Store:
         return df
 
     def batches(self) -> pd.DataFrame:
-        return pd.read_sql_query(
-            "SELECT id, table_name, source_file, rows_read, rows_imported, imported_at "
-            "FROM import_batches ORDER BY id DESC",
-            self.conn,
-        )
+        with self.lock:
+            return pd.read_sql_query(
+                "SELECT id, table_name, source_file, rows_read, rows_imported, imported_at "
+                "FROM import_batches ORDER BY id DESC",
+                self.conn,
+            )

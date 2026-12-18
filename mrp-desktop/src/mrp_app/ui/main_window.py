@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -32,8 +35,9 @@ from mrp_app.storage.db import AlreadyImported, Store
 from mrp_app.ui import pages as P
 from mrp_app.ui.mapping_dialog import MappingDialog
 from mrp_app.ui.style import QSS
+from mrp_app.ui.worker import Background
 
-APP_NAME = "MRP Analyzer"
+APP_NAME = "MRP"
 TABLES = ("movements", "on_hand", "items", "open_orders", "wms_stock")
 
 NAV = [
@@ -50,13 +54,33 @@ NAV = [
 
 
 def app_dir() -> Path:
-    base = Path.home() / "Documents" / APP_NAME
+    """Where the app keeps its database, settings, backups and log.
+
+    Windows: %LOCALAPPDATA%\\MRP. Data from older versions in Documents\\MRP Analyzer
+    is moved here on first start.
+    """
+    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+        base = Path(os.environ["LOCALAPPDATA"]) / "MRP"
+    else:
+        base = Path.home() / ".local" / "share" / "MRP"
     base.mkdir(parents=True, exist_ok=True)
+    legacy = Path.home() / "Documents" / "MRP Analyzer"
+    if legacy.is_dir() and not (base / "workspace.db").exists():
+        for name in ("workspace.db", "mapping_profile.json"):
+            if (legacy / name).exists():
+                try:
+                    shutil.copy2(legacy / name, base / name)
+                except OSError:
+                    pass
     return base
 
 
 def default_workspace() -> Path:
     return app_dir() / "workspace.db"
+
+
+def backup_dir() -> Path:
+    return app_dir() / "backups"
 
 
 def user_profile_path() -> Path:
@@ -89,13 +113,17 @@ def bundled_path(*parts: str) -> Path:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store: Store, profile: MappingProfile, settings: Settings | None = None):
+    def __init__(
+        self, store: Store, profile: MappingProfile, settings: Settings | None = None, background: bool = True
+    ):
         super().__init__()
+        self.background = Background(enabled=background, parent=self)
+        self.frames = {t: pd.DataFrame() for t in TABLES}
         self.store = store
         self.profile = profile
         self.settings = settings or Settings()
         self.analysis: Analysis | None = None
-        self.setWindowTitle(f"ReThinking {APP_NAME}")
+        self.setWindowTitle("ReThinking MRP")
         self.resize(1440, 900)
 
         self.setWindowIcon(QIcon(str(asset("emblem.png"))))
@@ -190,8 +218,27 @@ class MainWindow(QMainWindow):
         rl.addWidget(content, 1)
         self.setCentralWidget(root)
         self._build_menu()
+        self.busy = QProgressBar()
+        self.busy.setRange(0, 0)  # indeterminate
+        self.busy.setMaximumWidth(160)
+        self.busy.setMaximumHeight(10)
+        self.busy.setTextVisible(False)
+        self.busy.hide()
+        self.busy_label = QLabel()
+        self.statusBar().addPermanentWidget(self.busy_label)
+        self.statusBar().addPermanentWidget(self.busy)
+        self.background.busy_changed.connect(self._set_busy)
         self.nav.setCurrentRow(0)
         self.refresh()
+
+    def _set_busy(self, busy: bool, label: str) -> None:
+        self.busy.setVisible(busy)
+        self.busy_label.setText(label if busy else "")
+        self.pages["data"].setEnabled(not busy)
+
+    def closeEvent(self, event):  # noqa: N802
+        self.background.wait(30000)  # let a running import finish writing
+        super().closeEvent(event)
 
     # ---- menu -------------------------------------------------------------------
     def _build_menu(self) -> None:
@@ -245,35 +292,56 @@ class MainWindow(QMainWindow):
         )
         if not paths:
             return
-        messages: list[str] = []
-        mapping = None  # confirmed once, reused for the other files of this batch
-        for p in paths:
-            name = Path(p).name
+        # Column matching needs the window, so it happens here; reading the files and
+        # writing the database run in the background.
+        try:
+            mapping = self._confirm_mapping(Path(paths[0]), table)
+        except (ImportError_, OSError) as exc:
+            QMessageBox.warning(self, "Import", f"✖ {exc}")
+            return
+        except Exception as exc:
+            log_error(f"Preview of {paths[0]} failed")
+            QMessageBox.warning(self, "Import", f"✖ {Path(paths[0]).name}: {type(exc).__name__}: {exc}\nDetails saved to {log_path()}")
+            return
+        if mapping is None:
+            return
+        profile, store = self.profile, self.store
+
+        def work() -> list[str]:
+            messages: list[str] = []
             try:
-                if mapping is None:
-                    mapping = self._confirm_mapping(Path(p), table)
-                    if mapping is None:
-                        messages.append(f"{name}: cancelled")
-                        continue
+                store.backup(backup_dir())
+            except Exception:
+                log_error("Backup before import failed")
+            for p in paths:
+                name = Path(p).name
                 try:
-                    result = import_file(p, table, self.profile, mapping=mapping)
-                except MappingNeeded as need:
-                    mapping = self._confirm_mapping(Path(p), table, need.preview)
-                    if mapping is None:
-                        messages.append(f"{name}: cancelled")
-                        continue
-                    result = import_file(p, table, self.profile, mapping=mapping)
-                self.store.save(result)
-                messages.append(f"✔ {name}: {result.rows_imported:,} of {result.rows_read:,} rows imported")
-                messages.extend(f"      ⚠ {e}" for e in result.errors)
-            except (ImportError_, AlreadyImported) as exc:
-                messages.append(f"✖ {exc}")
-            except Exception as exc:  # never fail silently
-                log_error(f"Import of {p} as {table} failed")
-                messages.append(f"✖ {name}: {type(exc).__name__}: {exc}\n      Details saved to {log_path()}")
-        if messages:
+                    result = import_file(p, table, profile, mapping=mapping)
+                    store.save(result)
+                    messages.append(f"✔ {name}: {result.rows_imported:,} of {result.rows_read:,} rows imported")
+                    messages.extend(f"      ⚠ {e}" for e in result.errors)
+                except MappingNeeded as exc:
+                    messages.append(f"✖ {exc} Its columns differ from the first file: import it on its own.")
+                except (ImportError_, AlreadyImported) as exc:
+                    messages.append(f"✖ {exc}")
+                except Exception as exc:  # never fail silently
+                    log_error(f"Import of {p} as {table} failed")
+                    messages.append(f"✖ {name}: {type(exc).__name__}: {exc}\n      Details saved to {log_path()}")
+            return messages
+
+        def done(messages: list[str]) -> None:
             QMessageBox.information(self, "Import", "\n".join(messages))
-        self.refresh()
+            self.refresh()
+
+        self.background.run(work, done, self._job_failed, f"Importing {len(paths)} file(s)…")
+
+    def _job_failed(self, message: str, details: str) -> None:
+        try:
+            with open(log_path(), "a", encoding="utf-8") as fh:
+                fh.write("\n" + details)
+        except OSError:
+            pass
+        QMessageBox.warning(self, APP_NAME, f"{message}\n\nDetails saved to {log_path()}")
 
     def _confirm_mapping(self, path: Path, table: str, preview=None):
         """Show the column-matching dialog; returns the chosen mapping or None."""
@@ -330,19 +398,35 @@ class MainWindow(QMainWindow):
 
     # ---- refresh ----------------------------------------------------------------
     def refresh(self) -> None:
-        self.frames = {t: self.store.load(t) for t in TABLES}
-        counts = {t: len(df) for t, df in self.frames.items()}
-        self.pages["data"].set_state(
-            counts, self.store.batches(),
-            f"Workspace: {self.store.path}    ·    Mapping profile: {self.profile.name}",
-        )
-        self.recalculate()
+        """Reload everything from the database and recalculate, in the background."""
+        store, settings = self.store, self.settings
+
+        def work():
+            frames = {t: store.load(t) for t in TABLES}
+            return frames, store.batches(), self._analyse(frames, settings)
+
+        def done(res):
+            self.frames, batches, analysis = res
+            counts = {t: len(df) for t, df in self.frames.items()}
+            self.pages["data"].set_state(
+                counts, batches,
+                f"Database: {self.store.path}    ·    Mapping profile: {self.profile.name}",
+            )
+            self._apply(analysis)
+
+        self.background.run(work, done, self._job_failed, "Loading data…")
+
+    @staticmethod
+    def _analyse(frames, settings) -> Analysis:
+        f = frames
+        return Analysis(f["movements"], f["on_hand"], f["items"], f["open_orders"], f["wms_stock"], settings)
 
     def recalculate(self) -> None:
-        f = self.frames
-        self.analysis = Analysis(
-            f["movements"], f["on_hand"], f["items"], f["open_orders"], f["wms_stock"], self.settings
-        )
+        frames, settings = self.frames, self.settings
+        self.background.run(lambda: self._analyse(frames, settings), self._apply, self._job_failed, "Recalculating…")
+
+    def _apply(self, analysis: Analysis) -> None:
+        self.analysis = analysis
         for key, page in self.pages.items():
             if key != "data":
                 page.update_analysis(self.analysis)

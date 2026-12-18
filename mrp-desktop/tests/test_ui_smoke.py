@@ -20,7 +20,7 @@ def window(profile, sample_dir):
     store = Store()
     for table in ("items", "movements", "on_hand", "open_orders", "wms_stock"):
         store.save(import_file(sample_dir / f"{table}.csv", table, profile))
-    win = MainWindow(store, profile)
+    win = MainWindow(store, profile, background=False)
     yield win
     win.close()
     app.processEvents()
@@ -86,6 +86,42 @@ def test_unexpected_error_is_reported_not_silent(window, tmp_path, monkeypatch):
     monkeypatch.setattr(mw, "log_path", lambda: tmp_path / "log.txt")
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(tmp_path / "nope.csv")], "")))
     shown = {}
-    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.setdefault("msg", a[2])))
+    for name in ("information", "warning"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: shown.setdefault("msg", a[2])))
     window.import_dialog("on_hand")
     assert "nope.csv" in shown["msg"] and "✖" in shown["msg"]
+
+
+def test_background_import_and_backup(profile, sample_dir, tmp_path, monkeypatch):
+    """Real background mode: the import runs on a worker thread, the database is
+    backed up first, and the window is updated when the job finishes."""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    import mrp_app.ui.main_window as mw
+    from mrp_app.ui.mapping_dialog import MappingDialog
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(mw, "backup_dir", lambda: tmp_path / "backups")
+    monkeypatch.setattr(mw, "user_profile_path", lambda: tmp_path / "profile.json")
+    store = Store(tmp_path / "workspace.db")
+    win = MainWindow(store, profile, background=True)
+    win.background.wait()
+    app.processEvents()
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames",
+                        staticmethod(lambda *a, **k: ([str(sample_dir / "on_hand.csv")], "")))
+    monkeypatch.setattr(MappingDialog, "exec", lambda self: MappingDialog.Accepted)
+    shown = {}
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.setdefault("msg", a[2])))
+    win.import_dialog("on_hand")
+    for _ in range(200):
+        win.background.wait(100)
+        app.processEvents()
+        if "msg" in shown and win.frames["on_hand"].shape[0]:
+            break
+    assert "rows imported" in shown["msg"]
+    assert len(win.frames["on_hand"]) == 12
+    assert list((tmp_path / "backups").glob("workspace-*.db"))
+    win.close()
+    store.close()
+    # Saved on disk: a new connection sees the data.
+    assert len(Store(tmp_path / "workspace.db").load("on_hand")) == 12

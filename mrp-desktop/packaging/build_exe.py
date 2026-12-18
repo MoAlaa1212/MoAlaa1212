@@ -15,7 +15,7 @@ sep = os.pathsep  # ";" on Windows, ":" elsewhere
 
 PyInstaller.__main__.run([
     str(ROOT / "src" / "mrp_app" / "__main__.py"),
-    "--name", "MRP Analyzer",
+    "--name", "MRP",
     "--windowed",
     "--icon", str(ROOT / "src" / "mrp_app" / "ui" / "assets" / "emblem.ico"),
     "--noconfirm",

@@ -16,7 +16,8 @@ between warehouses, and what is sitting idle. It never writes back to the ERP.
 | Desktop UI | PySide6 (Qt 6, LGPL) | Native-looking Windows UI with fast tables for 100k+ rows |
 | Local store | SQLite (one `.db` file per workspace) | No server to install; copy the file to back it up |
 | Excel | openpyxl | Read `.xlsx` exports, write `.xlsx` reports |
-| Packaging | PyInstaller | Ships as a folder with `MRP Analyzer.exe`; no Python install needed on the PC |
+| Packaging | PyInstaller + Inno Setup | `MRP-Setup.exe` installs `MRP.exe` with desktop/Start menu shortcuts; no Python needed |
+| Background work | Qt thread pool, one job at a time | Imports and recalculation run off the UI thread; SQLite in WAL mode, backup before each import |
 | CI | GitHub Actions on `windows-latest` | Runs tests and builds the `.exe` on every change |
 
 Alternative considered: C# / .NET with WPF. It gives a smaller native binary, but the

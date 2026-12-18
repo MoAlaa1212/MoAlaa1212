@@ -255,7 +255,7 @@ class Item360Page(Page):
         p = a.item_profile
         self.picker.blockSignals(True)
         self.picker.clear()
-        for code, desc in zip(p["item_code"], p["description"].fillna("")):
+        for code, desc in zip(p["item_code"], p["description"].astype(object).fillna("")):
             self.picker.addItem(f"{code}  ·  {desc}" if desc else code, code)
         self.picker.blockSignals(False)
         if self.current not in set(p["item_code"]):
