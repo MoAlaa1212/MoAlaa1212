@@ -14,6 +14,7 @@ import pandas as pd
 
 from mrp_app.analysis.classification import ClassParams, movement_class, xyz_class
 from mrp_app.analysis.consumption import consumption_summary, monthly_consumption
+from mrp_app.analysis.forecast import ForecastParams, forecast_items
 from mrp_app.analysis.reconcile import ReconcileParams, reconcile, reconcile_summary
 from mrp_app.analysis.reorder import ReorderParams, recommendations, transfer_candidates
 
@@ -25,6 +26,7 @@ class Settings:
     reorder: ReorderParams = field(default_factory=ReorderParams)
     classes: ClassParams = field(default_factory=ClassParams)
     reconcile: ReconcileParams = field(default_factory=ReconcileParams)
+    forecast: ForecastParams = field(default_factory=ForecastParams)
 
 
 def _frame(df: pd.DataFrame | None, cols: list[str]) -> pd.DataFrame:
@@ -59,8 +61,10 @@ class Analysis:
             movements=self.movements, on_hand=self.on_hand, items=self.items,
             open_orders=self.open_orders, params=s.reorder,
         )
-        self.rec_warehouse = recommendations(level="warehouse", **common)
-        self.rec_company = recommendations(level="company", **common)
+        self.forecast_company, self.forecast_monthly = forecast_items(self.movements, "company", s.forecast)
+        self.forecast_warehouse, _ = forecast_items(self.movements, "warehouse", s.forecast)
+        self.rec_warehouse = recommendations(level="warehouse", forecast=self.forecast_warehouse, **common)
+        self.rec_company = recommendations(level="company", forecast=self.forecast_company, **common)
         self.transfers = transfer_candidates(self.rec_warehouse)
         self.cons_warehouse = consumption_summary(self.movements, "warehouse")
         self.cons_company = consumption_summary(self.movements, "company")
@@ -99,13 +103,20 @@ class Analysis:
         df["movement_class"] = movement_class(df["on_hand"], df["turnover"], df["days_since_demand"], self.settings.classes)
         df["xyz"] = xyz_class(df["avg_daily"], df["std_daily"], self.settings.classes)
 
+        fc = self.forecast_company.set_index("item_code") if not self.forecast_company.empty else pd.DataFrame()
+        for src, dst in (("method", "forecast_method"), ("next_month", "forecast_next_month"),
+                         ("next_3_months", "forecast_next_3_months"), ("trend_pct_month", "trend_pct_month"),
+                         ("accuracy", "forecast_accuracy")):
+            df[dst] = fc[src].reindex(codes) if src in fc else np.nan
+
         gaps = self.recon[self.recon["gap_type"] != "MATCH"] if not self.recon.empty else self.recon
         df["wms_gap_lines"] = gaps.groupby("item_code").size().reindex(codes).fillna(0).astype(int) if not gaps.empty else 0
         df["wms_gap_qty"] = gaps.groupby("item_code")["difference"].sum().reindex(codes).fillna(0.0) if not gaps.empty else 0.0
 
         order = [
             "description", "category", "movement_class", "abc", "xyz", "reorder_status",
-            "on_hand", "on_order", "stock_value", "avg_daily", "days_of_cover", "turnover",
+            "on_hand", "on_order", "stock_value", "avg_daily", "forecast_next_month", "forecast_next_3_months",
+            "trend_pct_month", "forecast_method", "forecast_accuracy", "days_of_cover", "turnover",
             "lead_time_days", "reorder_point", "suggested_qty", "last_demand_date",
             "days_since_demand", "warehouses", "wms_gap_lines", "wms_gap_qty",
             "unit_cost", "uom", "moq", "total_qty",
@@ -143,7 +154,13 @@ class Analysis:
         m = self.movements[self.movements["item_code"] == item_code].sort_values("date", ascending=False)
         monthly = self.monthly_company[self.monthly_company["item_code"] == item_code] if not self.monthly_company.empty else pd.DataFrame()
         series = monthly.drop(columns="item_code").iloc[0] if not monthly.empty else pd.Series(dtype=float)
+        fm = self.forecast_monthly
+        fseries = (
+            fm[fm["item_code"] == item_code].set_index("month")["forecast"]
+            if not fm.empty else pd.Series(dtype=float)
+        )
         return {
+            "forecast": fseries,
             "profile": row.iloc[0] if not row.empty else None,
             "warehouses": self.rec_warehouse[self.rec_warehouse["item_code"] == item_code],
             "monthly": series,

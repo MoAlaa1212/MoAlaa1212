@@ -7,6 +7,7 @@ import math
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from mrp_app.analysis.engine import MOVEMENT_CLASSES, Analysis, Settings
 from mrp_app.analysis.reconcile import GAP_ORDER
-from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, STATUS_COLORS
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, STATUS_COLORS
 from mrp_app.ui.widgets import BarChart, Card, DataTable, KpiCard, money, page_header, section_title
 
 LEVELS = {"Per warehouse": "warehouse", "Company-wide": "company"}
@@ -230,7 +231,7 @@ class Item360Page(Page):
 
         split = QSplitter(Qt.Horizontal)
         chart_card = Card()
-        chart_card.body.addWidget(section_title("Monthly consumption (company-wide)"))
+        chart_card.body.addWidget(section_title("Monthly consumption and forecast (company-wide)"))
         self.chart = BarChart()
         chart_card.body.addWidget(self.chart)
         self.tabs = QTabWidget()
@@ -278,7 +279,10 @@ class Item360Page(Page):
         uom = p["uom"] if isinstance(p["uom"], str) else ""
         self.cards["on_hand"].set(f"{p['on_hand']:,.0f} {uom}", f"on order {p['on_order']:,.0f} · {p['warehouses']} warehouse(s)")
         self.cards["value"].set(money(p["stock_value"]), f"unit cost {p['unit_cost']:,.2f}" if p["unit_cost"] == p["unit_cost"] else "no unit cost")
-        self.cards["demand"].set(f"{p['avg_daily']:,.2f}", f"monthly ≈ {p['avg_daily'] * 30.4:,.0f} · turnover {p['turnover']:,.1f}×/yr")
+        fc_next = p.get("forecast_next_month")
+        fc_note = (f" · forecast next month {fc_next:,.0f} ({p['forecast_method'].lower()})"
+                   if isinstance(fc_next, (int, float)) and fc_next == fc_next and isinstance(p.get("forecast_method"), str) else "")
+        self.cards["demand"].set(f"{p['avg_daily']:,.2f}", f"monthly ≈ {p['avg_daily'] * 30.4:,.0f} · turnover {p['turnover']:,.1f}×/yr{fc_note}")
         cover = p["days_of_cover"]
         self.cards["cover"].set("∞" if math.isinf(cover) else f"{cover:,.0f} days",
                                 f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
@@ -288,8 +292,16 @@ class Item360Page(Page):
         self.cards["reorder"].set(p["reorder_status"] or "–", f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
         self.cards["wms"].set(f"{p['wms_gap_lines']} gap(s)" if p["wms_gap_lines"] else "Matched",
                               f"net difference {p['wms_gap_qty']:+,.0f}" if p["wms_gap_lines"] else "")
-        monthly = d["monthly"]
-        self.chart.set_data([pd.Period(m).strftime("%b") for m in monthly.index], list(monthly.values))
+        monthly = d["monthly"].tail(12)
+        fseries = d.get("forecast", pd.Series(dtype=float))
+        labels = [pd.Timestamp(str(m)).strftime("%b") for m in monthly.index]
+        values = [float(v) for v in monthly.values]
+        colors = [GOLD] * len(values)
+        for m, v in fseries.items():
+            labels.append(pd.Timestamp(str(m)).strftime("%b") + "*")
+            values.append(float(v))
+            colors.append(MUTED)
+        self.chart.set_data(labels, values, colors)
         self.wh.set_frame(d["warehouses"])
         self.moves.set_frame(d["movements"])
         self.pos.set_frame(d["open_orders"])
@@ -298,6 +310,75 @@ class Item360Page(Page):
 
     def export_frames(self):
         return {"By warehouse": self.wh.frame(), "Movements": self.moves.frame(), "WMS vs ERP": self.wms.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class ForecastPage(Page):
+    title = "Forecast"
+    subtitle = ("Demand forecast per item from its monthly history: seasonal when there are two years of data, "
+                "trend when demand is rising or falling, otherwise the average. Reorder points plan on this "
+                "forecast (switch it off in Settings). Double-click an item for Item 360.")
+
+    METHOD_INFO = {
+        "SEASONAL": "repeats a yearly pattern",
+        "TREND": "rising or falling",
+        "AVERAGE": "steady",
+        "NO DEMAND": "no recent demand",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.cards = {
+            "next": KpiCard("Forecast demand, next month"),
+            "next3": KpiCard("Next 3 months"),
+            "rising": KpiCard("Items trending up"),
+            "falling": KpiCard("Items trending down"),
+        }
+        for i, c in enumerate(self.cards.values()):
+            grid.addWidget(c, 0, i)
+        self.lay.addLayout(grid)
+        row = QHBoxLayout()
+        self.level = QComboBox()
+        self.level.addItems(LEVELS)
+        self.level.setCurrentText("Company-wide")
+        self.level.currentIndexChanged.connect(self._refresh)
+        row.addWidget(QLabel("Level:"))
+        row.addWidget(self.level)
+        row.addStretch()
+        self.lay.addLayout(row)
+        self.fc = self.table(("method", "warehouse"))
+        self.lay.addWidget(self.fc, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        fc = a.forecast_company
+        if fc.empty:
+            for c in self.cards.values():
+                c.set("–", "no movements imported")
+        else:
+            value = fc["next_month"]
+            cost = a.items.set_index("item_code")["unit_cost"] if "unit_cost" in a.items else pd.Series(dtype=float)
+            unit_cost = fc["item_code"].map(cost).fillna(0.0) if not cost.empty else 0.0
+            self.cards["next"].set(f"{value.sum():,.0f} units", f"value {money(float((value * unit_cost).sum()))}")
+            self.cards["next3"].set(f"{fc['next_3_months'].sum():,.0f} units",
+                                    f"value {money(float((fc['next_3_months'] * unit_cost).sum()))}")
+            up = int((fc["trend_pct_month"] >= 0.02).sum())
+            down = int((fc["trend_pct_month"] <= -0.02).sum())
+            self.cards["rising"].set(str(up), "demand growing ≥ 2% a month")
+            self.cards["falling"].set(str(down), "demand shrinking ≥ 2% a month")
+        self._refresh()
+
+    def _refresh(self):
+        if not self.analysis:
+            return
+        lvl = LEVELS[self.level.currentText()]
+        df = self.analysis.forecast_warehouse if lvl == "warehouse" else self.analysis.forecast_company
+        self.fc.set_frame(df.drop(columns=["seasonal"], errors="ignore"))
+
+    def export_frames(self):
+        return {"Forecast": self.fc.frame()}
 
 
 # ---------------------------------------------------------------------------------
@@ -590,6 +671,14 @@ class SettingsPage(Page):
             ("xyz_x_cv", "X (steady) if CV ≤", 0.05, 5, 0.05, 2, 1),
             ("xyz_y_cv", "Y (variable) if CV ≤", 0.05, 10, 0.05, 2, 1),
         ])
+        group("Forecast", settings.forecast, [
+            ("horizon", "Forecast horizon (months)", 1, 24, 1, None, 1),
+            ("min_trend_months", "Trend needs at least (months)", 3, 36, 1, None, 1),
+            ("min_seasonal_months", "Seasonality needs at least (months)", 13, 60, 1, None, 1),
+        ])
+        self.use_forecast = QCheckBox("Plan reorder points on the forecast")
+        self.use_forecast.setChecked(settings.reorder.use_forecast)
+        cols.itemAt(cols.count() - 1).widget().body.insertWidget(1, self.use_forecast)
         scroll.setWidget(inner)
         self.lay.addWidget(scroll, 1)
         apply = QPushButton("Apply and recalculate")
@@ -604,4 +693,5 @@ class SettingsPage(Page):
         for target, name, box, scale in self.inputs:
             value = box.value() / scale
             setattr(target, name, int(value) if isinstance(box, QSpinBox) else value)
+        self.settings.reorder.use_forecast = self.use_forecast.isChecked()
         self.changed.emit()

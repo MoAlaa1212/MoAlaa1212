@@ -32,6 +32,17 @@ def test_every_page_renders(window):
         assert window.stack.currentWidget() is window.pages[key]
     assert window.pages["replenishment"].rec.model.rowCount() > 0
     assert window.pages["wms"].table_.model.rowCount() > 0
+    assert window.pages["forecast"].fc.model.rowCount() > 0
+
+
+def test_forecast_settings_toggle(window):
+    page = window.pages["settings"]
+    page.use_forecast.setChecked(False)
+    page._apply()
+    assert window.settings.reorder.use_forecast is False
+    page.use_forecast.setChecked(True)
+    page._apply()
+    assert window.settings.reorder.use_forecast is True
 
 
 def test_item_links_open_item_360(window):

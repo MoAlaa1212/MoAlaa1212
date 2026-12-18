@@ -22,8 +22,11 @@ HEADER_OVERRIDES = {
     "abc": "ABC", "xyz": "XYZ", "uom": "UoM", "moq": "MOQ", "erp_qty": "ERP qty",
     "wms_qty": "WMS qty", "wms_gap_lines": "WMS gaps", "wms_gap_qty": "WMS gap qty",
     "wms_locations": "WMS bins", "difference_pct": "Difference %",
+    "trend_pct_month": "Trend / month", "forecast_accuracy": "Forecast accuracy",
+    "forecast_next_month": "Forecast next month", "forecast_next_3_months": "Forecast 3 months",
 }
-PERCENT_COLUMNS = {"difference_pct"}
+PERCENT_COLUMNS = {"difference_pct", "trend_pct_month"}
+SHARE_COLUMNS = {"accuracy", "forecast_accuracy"}
 BOLD = QFont()
 BOLD.setBold(True)
 
@@ -95,6 +98,8 @@ class DataFrameModel(QAbstractTableModel):
                 return "∞"
             if col in PERCENT_COLUMNS:
                 return f"{value:+.1%}"
+            if col in SHARE_COLUMNS:
+                return f"{value:.0%}"
             if value == int(value) or abs(value) >= 100:
                 return f"{value:,.0f}"
             return f"{value:,.2f}"
