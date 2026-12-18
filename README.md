@@ -167,3 +167,7 @@ edition) rebuilds just the ISO from the last build, in under a minute.
 - A graphical installer, and installing next to Windows (dual boot).
 - Secure Boot support, using the signed shim and GRUB.
 - An ARM64 build for Raspberry Pi and ARM laptops.
+
+## Also in this repository
+
+- [mrp-desktop](mrp-desktop/): MRP Analyzer, a Windows desktop app for inventory consumption and reorder analysis next to an ERP.

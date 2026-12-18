@@ -1,0 +1,607 @@
+"""The app's pages. Each page shows one module and links to Item 360 by item code."""
+
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrp_app.analysis.engine import MOVEMENT_CLASSES, Analysis, Settings
+from mrp_app.analysis.reconcile import GAP_ORDER
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS
+from mrp_app.ui.widgets import BarChart, Card, DataTable, KpiCard, money, page_header, section_title
+
+LEVELS = {"Per warehouse": "warehouse", "Company-wide": "company"}
+CHART_GAP_LABELS = {
+    "MATCH": "Match", "QTY_DIFF": "Qty", "UOM_MISMATCH": "UoM",
+    "MISSING_IN_WMS": "No WMS", "MISSING_IN_ERP": "No ERP", "NOT_IN_MASTER": "No master",
+}
+GAP_LABELS = {
+    "MATCH": "Matched",
+    "QTY_DIFF": "Quantity differs",
+    "UOM_MISMATCH": "Unit mismatch",
+    "MISSING_IN_WMS": "Missing in WMS",
+    "MISSING_IN_ERP": "Missing in ERP",
+    "NOT_IN_MASTER": "Not in item master",
+}
+
+
+class Page(QWidget):
+    """Base page: title, subtitle, content area. Emits `open_item` to go to Item 360."""
+
+    open_item = Signal(str)
+    navigate = Signal(str, dict)  # page key, filters
+
+    title = ""
+    subtitle = ""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(28, 20, 28, 20)
+        self.lay.setSpacing(12)
+        self.lay.addWidget(page_header(self.title, self.subtitle))
+        self.analysis: Analysis | None = None
+
+    def table(self, filters: tuple[str, ...] = ()) -> DataTable:
+        t = DataTable(filters)
+        t.item_activated.connect(self.open_item)
+        return t
+
+    def update_analysis(self, analysis: Analysis) -> None:
+        self.analysis = analysis
+
+    def export_frames(self) -> dict[str, pd.DataFrame]:
+        return {}
+
+    def apply_filters(self, filters: dict) -> None:
+        pass
+
+
+# ---------------------------------------------------------------------------------
+class DashboardPage(Page):
+    title = "Dashboard"
+    subtitle = "Inventory health at a glance. Click a card to see the items behind it."
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        self.cards = {
+            "value": KpiCard("Stock value", "#0f6cbd"),
+            "reorder": KpiCard("Lines to reorder", "#c50f1f"),
+            "transfer": KpiCard("Transfer before buying", "#0f6cbd"),
+            "fast": KpiCard("Fast-moving stock", CLASS_COLORS["FAST"]),
+            "slow": KpiCard("Slow-moving stock", CLASS_COLORS["SLOW"]),
+            "idle": KpiCard("Non-moving + dead stock", CLASS_COLORS["DEAD"]),
+            "gaps": KpiCard("WMS vs ERP gaps", "#8764b8"),
+            "match": KpiCard("WMS match rate", "#107c10"),
+        }
+        targets = {
+            "value": ("items", {}),
+            "reorder": ("replenishment", {"status": "REORDER"}),
+            "transfer": ("replenishment", {}),
+            "fast": ("health", {"movement_class": "FAST"}),
+            "slow": ("health", {"movement_class": "SLOW"}),
+            "idle": ("health", {"movement_class": "DEAD"}),
+            "gaps": ("wms", {}),
+            "match": ("wms", {}),
+        }
+        for i, (key, card) in enumerate(self.cards.items()):
+            grid.addWidget(card, i // 4, i % 4)
+            page, filt = targets[key]
+            card.clicked.connect(lambda p=page, f=filt: self.navigate.emit(p, f))
+        self.lay.addLayout(grid)
+
+        charts = QHBoxLayout()
+        c1, c2 = Card(), Card()
+        c1.body.addWidget(section_title("Stock value by movement class"))
+        self.class_chart = BarChart()
+        c1.body.addWidget(self.class_chart)
+        c2.body.addWidget(section_title("WMS vs ERP lines by result"))
+        self.gap_chart = BarChart()
+        c2.body.addWidget(self.gap_chart)
+        for c in (c1, c2):
+            c.setMaximumHeight(260)
+            charts.addWidget(c)
+        self.lay.addLayout(charts)
+
+        self.lay.addWidget(section_title("Action list: reorder now (double-click an item for its full picture)"))
+        self.actions = self.table()
+        self.lay.addWidget(self.actions, 1)
+
+    def update_analysis(self, a: Analysis) -> None:
+        super().update_analysis(a)
+        k = a.kpis()
+        self.cards["value"].set(money(k["stock_value"]), f"{k['items']:,} items")
+        self.cards["reorder"].set(f"{k['reorder_lines']:,}", "item × warehouse at or below reorder point")
+        self.cards["transfer"].set(f"{k['transfer_lines']:,}", "short in one warehouse, excess in another")
+        self.cards["fast"].set(money(k["fast_value"]))
+        self.cards["slow"].set(money(k["slow_value"]))
+        self.cards["idle"].set(
+            money(k["non_moving_value"] + k["dead_value"]),
+            f"non-moving {money(k['non_moving_value'])} · dead {money(k['dead_value'])}",
+        )
+        self.cards["gaps"].set(f"{k['wms_gap_lines']:,}", f"lines · value {money(k['wms_gap_value'])}")
+        rate = k["wms_match_rate"]
+        self.cards["match"].set("–" if math.isnan(rate) else f"{rate:.0%}", "import a WMS snapshot" if math.isnan(rate) else "of item × warehouse lines")
+
+        cs = a.class_summary()
+        self.class_chart.set_data(
+            [c.title() for c in cs["movement_class"]], list(cs["stock_value"]),
+            [CLASS_COLORS.get(c, "#888") for c in cs["movement_class"]],
+        )
+        rs = a.recon_summary
+        if rs.empty:
+            self.gap_chart.set_data([], [])
+        else:
+            self.gap_chart.set_data(
+                [CHART_GAP_LABELS.get(g, g) for g in rs["gap_type"]], list(rs["lines"]),
+                [GAP_COLORS.get(g, "#888") for g in rs["gap_type"]],
+            )
+        rec = a.rec_warehouse
+        self.actions.set_frame(
+            rec[rec["status"] == "REORDER"][
+                ["item_code", "warehouse", "description", "abc", "on_hand", "on_order",
+                 "reorder_point", "suggested_qty", "days_of_cover"]
+            ]
+        )
+
+    def export_frames(self):
+        return {"Reorder now": self.actions.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class ItemsPage(Page):
+    title = "Items"
+    subtitle = ("Every item with its movement class, ABC/XYZ, lead time, cover, reorder status and "
+                "WMS gaps in one row. Double-click an item for Item 360.")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.items = self.table(("movement_class", "abc", "xyz", "reorder_status", "category"))
+        self.lay.addWidget(self.items, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        self.items.set_frame(a.item_profile)
+
+    def apply_filters(self, filters):
+        for k, v in filters.items():
+            self.items.set_filter(k, v)
+
+    def export_frames(self):
+        return {"Items": self.items.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class Item360Page(Page):
+    title = "Item 360"
+    subtitle = "One item across every module: stock, demand, lead time, classes, replenishment and WMS."
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        top = QHBoxLayout()
+        self.picker = QComboBox()
+        self.picker.setEditable(True)
+        self.picker.setInsertPolicy(QComboBox.NoInsert)
+        self.picker.setMinimumWidth(380)
+        self.picker.activated.connect(lambda _i: self.show_item(self.picker.currentData()))
+        top.addWidget(QLabel("Item:"))
+        top.addWidget(self.picker)
+        top.addStretch()
+        self.lay.addLayout(top)
+
+        self.name = QLabel()
+        self.name.setObjectName("SectionTitle")
+        self.lay.addWidget(self.name)
+
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.cards = {
+            "on_hand": KpiCard("On hand (all warehouses)"),
+            "value": KpiCard("Stock value"),
+            "demand": KpiCard("Average demand / day"),
+            "cover": KpiCard("Days of cover"),
+            "lead": KpiCard("Lead time"),
+            "class": KpiCard("Movement class"),
+            "reorder": KpiCard("Replenishment"),
+            "wms": KpiCard("WMS vs ERP"),
+        }
+        for i, c in enumerate(self.cards.values()):
+            grid.addWidget(c, i // 4, i % 4)
+        self.lay.addLayout(grid)
+
+        split = QSplitter(Qt.Horizontal)
+        chart_card = Card()
+        chart_card.body.addWidget(section_title("Monthly consumption (company-wide)"))
+        self.chart = BarChart()
+        chart_card.body.addWidget(self.chart)
+        self.tabs = QTabWidget()
+        self.wh = self.table()
+        self.moves = self.table(("warehouse", "movement_type"))
+        self.pos = self.table()
+        self.wms = self.table()
+        self.transfers = self.table()
+        self.tabs.addTab(self.wh, "By warehouse")
+        self.tabs.addTab(self.moves, "Movements")
+        self.tabs.addTab(self.pos, "Open POs")
+        self.tabs.addTab(self.wms, "WMS vs ERP")
+        self.tabs.addTab(self.transfers, "Transfers")
+        split.addWidget(chart_card)
+        split.addWidget(self.tabs)
+        split.setSizes([420, 780])
+        self.lay.addWidget(split, 1)
+        self.current: str | None = None
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        p = a.item_profile
+        self.picker.blockSignals(True)
+        self.picker.clear()
+        for code, desc in zip(p["item_code"], p["description"].fillna("")):
+            self.picker.addItem(f"{code}  ·  {desc}" if desc else code, code)
+        self.picker.blockSignals(False)
+        if self.current not in set(p["item_code"]):
+            self.current = p["item_code"].iloc[0] if len(p) else None
+        if self.current:
+            self.show_item(self.current)
+
+    def show_item(self, code: str | None) -> None:
+        if not code or self.analysis is None:
+            return
+        self.current = code
+        self.picker.setCurrentIndex(max(self.picker.findData(code), 0))
+        d = self.analysis.item_detail(code)
+        p = d["profile"]
+        if p is None:
+            return
+        desc = p["description"] if isinstance(p["description"], str) else "(not in item master)"
+        cat = p["category"] if isinstance(p["category"], str) else ""
+        self.name.setText(f"{code} — {desc}" + (f"   ·   {cat}" if cat else ""))
+        uom = p["uom"] if isinstance(p["uom"], str) else ""
+        self.cards["on_hand"].set(f"{p['on_hand']:,.0f} {uom}", f"on order {p['on_order']:,.0f} · {p['warehouses']} warehouse(s)")
+        self.cards["value"].set(money(p["stock_value"]), f"unit cost {p['unit_cost']:,.2f}" if p["unit_cost"] == p["unit_cost"] else "no unit cost")
+        self.cards["demand"].set(f"{p['avg_daily']:,.2f}", f"monthly ≈ {p['avg_daily'] * 30.4:,.0f} · turnover {p['turnover']:,.1f}×/yr")
+        cover = p["days_of_cover"]
+        self.cards["cover"].set("∞" if math.isinf(cover) else f"{cover:,.0f} days",
+                                f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
+        self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"reorder point {p['reorder_point']:,.0f}")
+        self.cards["class"].set(p["movement_class"], f"ABC {p['abc']} · XYZ {p['xyz'] or '–'}")
+        self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(p['movement_class'], '#000')}")
+        self.cards["reorder"].set(p["reorder_status"] or "–", f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
+        self.cards["wms"].set(f"{p['wms_gap_lines']} gap(s)" if p["wms_gap_lines"] else "Matched",
+                              f"net difference {p['wms_gap_qty']:+,.0f}" if p["wms_gap_lines"] else "")
+        monthly = d["monthly"]
+        self.chart.set_data([pd.Period(m).strftime("%b") for m in monthly.index], list(monthly.values))
+        self.wh.set_frame(d["warehouses"])
+        self.moves.set_frame(d["movements"])
+        self.pos.set_frame(d["open_orders"])
+        self.wms.set_frame(d["wms"])
+        self.transfers.set_frame(d["transfers"])
+
+    def export_frames(self):
+        return {"By warehouse": self.wh.frame(), "Movements": self.moves.frame(), "WMS vs ERP": self.wms.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class ReplenishmentPage(Page):
+    title = "Replenishment"
+    subtitle = ("Reorder points, safety stock and suggested order quantities (MOQ and multiples applied). "
+                "Check transfers before buying.")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout()
+        self.level = QComboBox()
+        self.level.addItems(LEVELS)
+        self.level.currentIndexChanged.connect(self._refresh)
+        row.addWidget(QLabel("Level:"))
+        row.addWidget(self.level)
+        row.addStretch()
+        self.lay.addLayout(row)
+        split = QSplitter(Qt.Vertical)
+        self.rec = self.table(("status", "abc", "warehouse"))
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(section_title("Transfer before buying"))
+        self.transfers = self.table()
+        bl.addWidget(self.transfers)
+        split.addWidget(self.rec)
+        split.addWidget(box)
+        split.setSizes([600, 220])
+        self.lay.addWidget(split, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        self._refresh()
+
+    def _refresh(self):
+        if not self.analysis:
+            return
+        lvl = LEVELS[self.level.currentText()]
+        self.rec.set_frame(self.analysis.rec_warehouse if lvl == "warehouse" else self.analysis.rec_company)
+        self.transfers.set_frame(self.analysis.transfers)
+
+    def apply_filters(self, filters):
+        self.level.setCurrentIndex(0)
+        for k, v in filters.items():
+            self.rec.set_filter(k, v)
+
+    def export_frames(self):
+        return {"Replenishment": self.rec.frame(), "Transfers": self.transfers.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class HealthPage(Page):
+    title = "Stock health"
+    subtitle = ("Fast, slow, non-moving and dead stock with the value tied up in each. "
+                "Thresholds are on the Settings page.")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout()
+        self.cards = {c: KpiCard(c.title(), CLASS_COLORS[c]) for c in MOVEMENT_CLASSES if c != "NO STOCK"}
+        for c, card in self.cards.items():
+            card.clicked.connect(lambda cls=c: self.table_.set_filter("movement_class", cls))
+            row.addWidget(card)
+        self.lay.addLayout(row)
+        self.table_ = self.table(("movement_class", "abc", "category"))
+        self.lay.addWidget(self.table_, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        cs = a.class_summary().set_index("movement_class")
+        total = max(cs["stock_value"].sum(), 1e-9) if not cs.empty else 1
+        for c, card in self.cards.items():
+            v = cs["stock_value"].get(c, 0.0) if not cs.empty else 0.0
+            n = int(cs["items"].get(c, 0)) if not cs.empty else 0
+            card.set(money(v), f"{n} items · {v / total:.0%} of value")
+        cols = ["item_code", "description", "category", "movement_class", "abc", "xyz", "on_hand",
+                "stock_value", "avg_daily", "turnover", "days_of_cover", "last_demand_date",
+                "days_since_demand", "lead_time_days", "reorder_status"]
+        df = a.item_profile[a.item_profile["movement_class"] != "NO STOCK"][cols]
+        self.table_.set_frame(df.sort_values("stock_value", ascending=False))
+
+    def apply_filters(self, filters):
+        for k, v in filters.items():
+            self.table_.set_filter(k, v)
+
+    def export_frames(self):
+        return {"Stock health": self.table_.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class ConsumptionPage(Page):
+    title = "Consumption"
+    subtitle = ("Demand per warehouse (issues + transfers out − returns) and company-wide "
+                "(issues − returns; internal transfers excluded).")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout()
+        self.level = QComboBox()
+        self.level.addItems(LEVELS)
+        self.level.currentIndexChanged.connect(self._refresh)
+        row.addWidget(QLabel("Level:"))
+        row.addWidget(self.level)
+        row.addStretch()
+        self.lay.addLayout(row)
+        split = QSplitter(Qt.Vertical)
+        self.summary = self.table(("warehouse",))
+        self.monthly = self.table(("warehouse",))
+        split.addWidget(self.summary)
+        split.addWidget(self.monthly)
+        self.lay.addWidget(split, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        self._refresh()
+
+    def _refresh(self):
+        if not self.analysis:
+            return
+        wh = LEVELS[self.level.currentText()] == "warehouse"
+        a = self.analysis
+        self.summary.set_frame(a.cons_warehouse if wh else a.cons_company)
+        self.monthly.set_frame(a.monthly_warehouse if wh else a.monthly_company)
+
+    def export_frames(self):
+        return {"Consumption": self.summary.frame(), "Monthly": self.monthly.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class WmsPage(Page):
+    title = "WMS vs ERP"
+    subtitle = ("Stock in the warehouse management system matched against ERP stock, by item and "
+                "warehouse. Every line that differs is listed with its gap type and value.")
+
+    tolerance_changed = Signal(float, float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout()
+        self.cards = {g: KpiCard(GAP_LABELS[g], GAP_COLORS[g]) for g in GAP_ORDER}
+        for g, card in self.cards.items():
+            card.setMinimumWidth(130)
+            card.clicked.connect(lambda gap=g: self.table_.set_filter("gap_type", gap))
+            row.addWidget(card)
+        self.lay.addLayout(row)
+
+        tol = QHBoxLayout()
+        self.abs_tol = QDoubleSpinBox()
+        self.abs_tol.setRange(0, 1e6)
+        self.pct_tol = QDoubleSpinBox()
+        self.pct_tol.setRange(0, 100)
+        self.pct_tol.setSuffix(" %")
+        apply = QPushButton("Apply tolerance")
+        apply.clicked.connect(lambda: self.tolerance_changed.emit(self.abs_tol.value(), self.pct_tol.value() / 100))
+        tol.addWidget(QLabel("Treat as matched if difference ≤"))
+        tol.addWidget(self.abs_tol)
+        tol.addWidget(QLabel("units or ≤"))
+        tol.addWidget(self.pct_tol)
+        tol.addWidget(apply)
+        tol.addStretch()
+        self.empty_hint = QLabel("No WMS snapshot imported yet. Use Data → Import as “WMS stock”.")
+        self.empty_hint.setObjectName("PageSubtitle")
+        tol.addWidget(self.empty_hint)
+        self.lay.addLayout(tol)
+
+        self.table_ = self.table(("gap_type", "warehouse"))
+        self.lay.addWidget(self.table_, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        s = a.recon_summary.set_index("gap_type") if not a.recon_summary.empty else pd.DataFrame()
+        for g, card in self.cards.items():
+            n = int(s["lines"].get(g, 0)) if not s.empty else 0
+            v = float(s["abs_value"].get(g, 0.0)) if not s.empty else 0.0
+            card.set(f"{n:,}", f"value {money(v)}" if g != "MATCH" and v else "")
+        self.abs_tol.setValue(a.settings.reconcile.abs_tolerance)
+        self.pct_tol.setValue(a.settings.reconcile.pct_tolerance * 100)
+        self.empty_hint.setVisible(a.recon.empty)
+        self.table_.set_frame(a.recon)
+
+    def apply_filters(self, filters):
+        for k, v in filters.items():
+            self.table_.set_filter(k, v)
+
+    def export_frames(self):
+        return {"WMS vs ERP": self.table_.frame(), "Summary": self.analysis.recon_summary if self.analysis else pd.DataFrame()}
+
+
+# ---------------------------------------------------------------------------------
+class DataPage(Page):
+    title = "Data"
+    subtitle = ("Import exports from your ERP and WMS (CSV or Excel). Column names are matched by the "
+                "mapping profile. The ERP itself is never changed.")
+
+    import_requested = Signal(str)
+    profile_requested = Signal()
+
+    TABLE_LABELS = {
+        "movements": "Stock movements (item ledger)",
+        "on_hand": "ERP stock on hand",
+        "items": "Item master",
+        "open_orders": "Open purchase orders",
+        "wms_stock": "WMS stock (bins / lots)",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout()
+        self.kind = QComboBox()
+        for k, label in self.TABLE_LABELS.items():
+            self.kind.addItem(label, k)
+        btn = QPushButton("Import files…")
+        btn.setObjectName("Primary")
+        btn.clicked.connect(lambda: self.import_requested.emit(self.kind.currentData()))
+        prof = QPushButton("Load mapping profile…")
+        prof.clicked.connect(self.profile_requested)
+        row.addWidget(QLabel("Import as:"))
+        row.addWidget(self.kind)
+        row.addWidget(btn)
+        row.addWidget(prof)
+        row.addStretch()
+        self.lay.addLayout(row)
+        self.counts = QHBoxLayout()
+        self.count_cards = {k: KpiCard(v.split(" (")[0]) for k, v in self.TABLE_LABELS.items()}
+        for c in self.count_cards.values():
+            self.counts.addWidget(c)
+        self.lay.addLayout(self.counts)
+        self.info = QLabel()
+        self.info.setObjectName("PageSubtitle")
+        self.lay.addWidget(self.info)
+        self.lay.addWidget(section_title("Import history"))
+        self.batches = self.table(("table_name",))
+        self.lay.addWidget(self.batches, 1)
+
+    def set_state(self, counts: dict[str, int], batches: pd.DataFrame, info: str) -> None:
+        for k, card in self.count_cards.items():
+            card.set(f"{counts.get(k, 0):,}", "rows")
+        self.batches.set_frame(batches)
+        self.info.setText(info)
+
+    def export_frames(self):
+        return {"Imports": self.batches.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class SettingsPage(Page):
+    title = "Settings"
+    subtitle = ("Defaults used when the item master has no value. Item-level lead time, service level, "
+                "MOQ and order multiple always win.")
+
+    changed = Signal()
+
+    def __init__(self, settings: Settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        cols = QHBoxLayout(inner)
+        self.inputs: list[tuple[object, str, QDoubleSpinBox | QSpinBox, float]] = []
+
+        def group(title: str, target, specs):
+            card = Card()
+            card.body.addWidget(section_title(title))
+            form = QFormLayout()
+            for name, label, lo, hi, step, decimals, scale in specs:
+                box = QSpinBox() if decimals is None else QDoubleSpinBox()
+                box.setRange(lo, hi)
+                box.setSingleStep(step)
+                if decimals is not None:
+                    box.setDecimals(decimals)
+                box.setValue(getattr(target, name) * scale)
+                self.inputs.append((target, name, box, scale))
+                form.addRow(label, box)
+            card.body.addLayout(form)
+            card.body.addStretch()
+            cols.addWidget(card)
+
+        group("Replenishment", settings.reorder, [
+            ("default_lead_time_days", "Default lead time (days)", 0, 365, 1, 0, 1),
+            ("default_service_level", "Default service level (%)", 50, 99.9, 0.5, 1, 100),
+            ("review_period_days", "Review period (days)", 0, 90, 1, 0, 1),
+            ("overstock_days", "Overstock above (days of cover)", 1, 3650, 10, 0, 1),
+        ])
+        group("Movement classes", settings.classes, [
+            ("fast_turnover", "Fast if turnover ≥ (×/year)", 0.5, 100, 0.5, 1, 1),
+            ("non_moving_days", "Non-moving after (days without demand)", 1, 3650, 10, None, 1),
+            ("dead_days", "Dead after (days without demand)", 1, 3650, 10, None, 1),
+            ("xyz_x_cv", "X (steady) if CV ≤", 0.05, 5, 0.05, 2, 1),
+            ("xyz_y_cv", "Y (variable) if CV ≤", 0.05, 10, 0.05, 2, 1),
+        ])
+        scroll.setWidget(inner)
+        self.lay.addWidget(scroll, 1)
+        apply = QPushButton("Apply and recalculate")
+        apply.setObjectName("Primary")
+        apply.clicked.connect(self._apply)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(apply)
+        self.lay.addLayout(row)
+
+    def _apply(self):
+        for target, name, box, scale in self.inputs:
+            value = box.value() / scale
+            setattr(target, name, int(value) if isinstance(box, QSpinBox) else value)
+        self.changed.emit()

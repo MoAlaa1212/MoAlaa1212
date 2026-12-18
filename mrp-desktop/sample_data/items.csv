@@ -1,0 +1,8 @@
+Item No,Description,UoM,Category,Unit Cost,Lead Time Days,MOQ,Order Multiple
+RM-1001,Steel sheet 2mm,SHT,Raw material,45.0,21,50,10
+RM-1002,Aluminium rod 10mm,M,Raw material,12.5,14,100,50
+PK-2001,Carton box large,PCS,Packaging,1.8,7,500,100
+PK-2002,Stretch film roll,ROLL,Packaging,9.0,10,20,1
+SP-3001,Bearing 6204,PCS,Spare part,3.2,30,0,0
+SP-3002,V-belt A42,PCS,Spare part,7.5,30,0,0
+SP-3003,Seal kit pump P-20,SET,Spare part,55.0,45,0,0

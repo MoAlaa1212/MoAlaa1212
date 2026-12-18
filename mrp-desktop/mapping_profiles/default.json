@@ -1,0 +1,77 @@
+{
+  "name": "Generic ERP export",
+  "date_format": null,
+  "dayfirst": true,
+  "decimal": ".",
+  "thousands": ",",
+  "sheet": 0,
+  "tables": {
+    "items": {
+      "columns": {
+        "item_code": "Item No",
+        "description": "Description",
+        "uom": "UoM",
+        "category": "Category",
+        "unit_cost": "Unit Cost",
+        "lead_time_days": "Lead Time Days",
+        "moq": "MOQ",
+        "order_multiple": "Order Multiple",
+        "service_level": "Service Level"
+      }
+    },
+    "movements": {
+      "columns": {
+        "date": "Posting Date",
+        "item_code": "Item No",
+        "warehouse": "Location",
+        "quantity": "Quantity",
+        "movement_type": "Entry Type",
+        "reference": "Document No"
+      },
+      "movement_types": {
+        "Sale": "issue",
+        "Consumption": "issue",
+        "Negative Adjmt.": "adjustment",
+        "Positive Adjmt.": "adjustment",
+        "Purchase": "receipt",
+        "Output": "receipt",
+        "Transfer Out": "transfer_out",
+        "Transfer In": "transfer_in",
+        "Sales Return": "return"
+      },
+      "signed_quantities": false
+    },
+    "on_hand": {
+      "columns": {
+        "item_code": "Item No",
+        "warehouse": "Location",
+        "quantity": "Inventory",
+        "snapshot_date": "As Of"
+      }
+    },
+    "open_orders": {
+      "columns": {
+        "item_code": "Item No",
+        "warehouse": "Location",
+        "quantity": "Outstanding Qty",
+        "due_date": "Expected Receipt Date",
+        "reference": "PO No"
+      }
+    },
+    "wms_stock": {
+      "columns": {
+        "item_code": "SKU",
+        "warehouse": "Site",
+        "quantity": "Qty On Hand",
+        "location": "Bin",
+        "lot": "Lot",
+        "uom": "UoM",
+        "snapshot_date": "Snapshot Date"
+      }
+    }
+  },
+  "warehouse_aliases": {
+    "WH-CAIRO": "CAI",
+    "WH-ALEX": "ALX"
+  }
+}

@@ -1,0 +1,118 @@
+# MRP Analyzer: inventory and reorder analysis next to your ERP
+
+A Windows desktop app that reads exports from your ERP (CSV or Excel), works out how
+much of each item is consumed per warehouse and across the whole company, and
+recommends what to reorder, what to move between warehouses, and what stock is idle.
+
+It does **not** replace the ERP and never writes to it. You export, it analyses.
+
+![Dashboard](docs/screens/dashboard.png)
+
+## What it does
+
+Every module is linked by item. Double-click an item anywhere, or search it with
+Ctrl+F, to open **Item 360**: its stock, value, demand, lead time, movement class,
+ABC/XYZ, replenishment status, per-warehouse picture, movements, open POs, transfers
+and WMS gaps on one page.
+
+| Page | What you get |
+|---|---|
+| Dashboard | Stock value, reorder lines, transfers, fast / slow / non-moving / dead value, WMS gaps and match rate. Cards open the items behind them |
+| Items | One row per item linking every metric, filterable by movement class, ABC, XYZ, reorder status, category |
+| Item 360 | Everything about one item ([screenshot](docs/screens/item360.png)) |
+| Replenishment | Safety stock, reorder point, suggested order qty per warehouse or company-wide, plus transfer-before-buying |
+| Stock health | Fast, slow, non-moving and dead stock with the value tied up in each ([screenshot](docs/screens/health.png)) |
+| Consumption | Demand per warehouse and company-wide, monthly table |
+| WMS vs ERP | Matches WMS stock (bins/lots) to ERP stock and lists every gap: quantity differences, missing in WMS, missing in ERP, unit mismatches, items not in the item master ([screenshot](docs/screens/wms.png)) |
+| Data / Settings | Imports with history; thresholds for reorder, movement classes and tolerances |
+
+Details:
+
+- **Import** stock movements, stock on hand, the item master, open purchase orders
+  and a WMS stock snapshot from CSV or Excel. Column names and movement codes are mapped per ERP with a small
+  JSON profile, so a new export layout doesn't need code changes. Arabic (Windows-1256)
+  and semicolon/decimal-comma files are handled.
+- **Consumption** per item and warehouse, and company-wide (internal transfers are
+  excluded at company level), with daily/monthly averages, variability and a
+  month-by-month table.
+- **Recommendations** per warehouse or company-wide: safety stock, reorder point,
+  suggested order quantity (respecting MOQ and order multiples), days of cover, ABC
+  class, and a status of REORDER / WATCH / OVERSTOCK / DEAD / OK.
+- **Transfer before buying**: flags items short in one warehouse while another holds excess.
+- **Movement classes**: FAST (turnover ≥ 6×/year), SLOW, NON-MOVING (no demand for 90
+  days), DEAD (no demand for 180 days), and XYZ demand variability. All thresholds are
+  editable on Settings.
+- **WMS vs ERP**: WMS site codes are translated with `warehouse_aliases` in the mapping
+  profile, bins and lots are summed per item and warehouse, and a tolerance (units or %)
+  decides what counts as matched. Each gap carries its value at unit cost.
+- **Export** any page to Excel (Ctrl+E).
+
+How each number is calculated is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Install (Windows)
+
+**From a build:** download the `mrp-analyzer-windows` artifact from the latest
+[MRP desktop app workflow run](../../actions/workflows/mrp-desktop.yml), unzip it, and run
+`MRP Analyzer.exe`. No Python needed.
+
+**From source** (Python 3.11+):
+
+```powershell
+cd mrp-desktop
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e ".[dev]"
+python -m mrp_app
+```
+
+Build the `.exe` yourself with `python packaging\build_exe.py` (output in `dist\MRP Analyzer\`).
+
+## Try it with the sample data
+
+1. Start the app. Your workspace is created at `Documents\MRP Analyzer\workspace.db`.
+2. On the **Data** tab, pick *Item master* and import `sample_data\items.csv`. Repeat for
+   *Stock movements* (`movements.csv`), *ERP stock on hand* (`on_hand.csv`), *Open purchase
+   orders* (`open_orders.csv`) and *WMS stock* (`wms_stock.csv`).
+3. Start on the **Dashboard** and click through. The sample has deliberate WMS gaps, a
+   dead item (SP-3002) and a non-moving item (SP-3003).
+
+## Connecting your ERP's exports
+
+Copy `mapping_profiles/default.json`, rename it after your ERP, and change the right-hand
+side of each `columns` entry to the column headers your export uses. Add your ERP's
+movement codes under `movement_types`, mapping each to one of:
+`issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
+Load it with **File → Load mapping profile…**.
+
+| Export you need from the ERP | Minimum columns |
+|---|---|
+| Stock movements / item ledger entries, for 6–12 months | date, item, warehouse, quantity, movement type |
+| Stock on hand by warehouse (today) | item, warehouse, quantity |
+| Item master (optional, improves results) | item, description, unit cost, lead time, MOQ, order multiple |
+| Open purchase orders (optional) | item, warehouse, outstanding quantity |
+| WMS stock on hand, same day as the ERP snapshot (for reconciliation) | item, warehouse/site, quantity; optional bin, lot, UoM |
+
+If your ERP exports issues as negative quantities without a type column, set
+`"signed_quantities": true` for `movements`.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest            # engine + import tests, plus an offscreen UI smoke test
+python tools/make_sample_data.py   # regenerate sample_data/
+python tools/screenshots.py        # re-render docs/screens/ (offscreen)
+```
+
+```
+mrp-desktop/
+  src/mrp_app/        app code (domain, importing, storage, analysis, ui)
+  tests/              pytest suite
+  mapping_profiles/   ERP column mappings (JSON)
+  sample_data/        demo ERP exports
+  packaging/          PyInstaller build script
+  docs/               architecture and screenshots
+```
+
+CI (`.github/workflows/mrp-desktop.yml`) runs the tests and builds the Windows app on
+`windows-latest` for every change under `mrp-desktop/`.
