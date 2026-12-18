@@ -96,7 +96,6 @@ You can also install NovaOS on a computer's internal disk, so it starts without 
 1. Start NovaOS from the USB stick.
 2. Start the installer:
    - **desktop**: double-click **Install NovaOS** on the desktop, or find it under Applications → System.
-     The first time, XFCE asks whether to trust the launcher. Choose *Launch Anyway* or *Mark Executable*.
    - **console**: run `sudo install-to-disk`.
 3. Answer the questions: which disk to use, your name, username, password, computer name and time zone.
 4. Confirm. **The whole disk is erased.** Copying takes a few minutes.
@@ -110,6 +109,7 @@ What you get:
 - Files saved on the USB stick are **not** copied. You get a clean system.
 
 The installer won't let you pick the USB stick it's running from, or a disk smaller than 8 GB.
+If something goes wrong, the details are in `/var/log/install-to-disk.log` on the live system.
 It always uses the whole disk; it can't install next to Windows yet. You can also run it
 without questions, for example to set up several computers the same way:
 
