@@ -78,22 +78,35 @@ Build the `.exe` yourself with `python packaging\build_exe.py` (output in `dist\
 
 ## Connecting your ERP's exports
 
-Copy `mapping_profiles/default.json`, rename it after your ERP, and change the right-hand
-side of each `columns` entry to the column headers your export uses. Add your ERP's
-movement codes under `movement_types`, mapping each to one of:
-`issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
-Load it with **File → Load mapping profile…**.
+Pick what the file contains on the **Data** page and choose the file. A **Match
+columns** window shows the first rows and the column picked for each field. Columns
+are recognised by common names in English and Arabic (for example *Product Code*,
+*Item No*, *رقم الصنف*; *Inventoried Quantity*, *الكمية*), so usually you only check and
+click **Import**. Your choices are remembered in `Documents\MRP Analyzer\mapping_profile.json`.
 
-| Export you need from the ERP | Minimum columns |
+What the importer handles:
+
+- CSV, tab-separated text, `.xlsx` and `.xls`; title rows above the header row.
+- Locations such as `WH/Stock/Shelf 1`: the warehouse is the part before the first `/`
+  (Odoo style). The full location is kept as the WMS bin.
+- Movement exports with **From** / **To** location columns and no type column: sales,
+  receipts, consumption, transfers between warehouses, returns and adjustments are
+  worked out from the locations.
+- Movement codes: guessed from common words (Sale, Purchase, Transfer, صرف, استلام, …)
+  and shown in the window so you can correct them.
+- Excel date cells, Excel serial dates and day-first text dates; numbers with
+  thousands separators, currency text (`EGP 1,250.50`), `(12)` negatives, Arabic digits.
+
+If something can't be read, the import message says which rows and why, and any
+unexpected error is written to `Documents\MRP Analyzer\mrp-analyzer.log`.
+
+| Export you need | Minimum columns |
 |---|---|
-| Stock movements / item ledger entries, for 6–12 months | date, item, warehouse, quantity, movement type |
-| Stock on hand by warehouse (today) | item, warehouse, quantity |
-| Item master (optional, improves results) | item, description, unit cost, lead time, MOQ, order multiple |
+| Stock movements / moves history, 6–12 months | date, item, quantity, and either a movement type or From/To locations |
+| Stock on hand by location (today) | item, warehouse or location, quantity |
+| Item master with cost (optional, improves results) | item, description, unit cost; optional category, unit, lead time, MOQ |
 | Open purchase orders (optional) | item, warehouse, outstanding quantity |
-| WMS stock on hand, same day as the ERP snapshot (for reconciliation) | item, warehouse/site, quantity; optional bin, lot, UoM |
-
-If your ERP exports issues as negative quantities without a type column, set
-`"signed_quantities": true` for `movements`.
+| WMS stock on hand, same day as the ERP snapshot | item, warehouse or location, quantity; optional bin, lot, unit |
 
 ## Development
 

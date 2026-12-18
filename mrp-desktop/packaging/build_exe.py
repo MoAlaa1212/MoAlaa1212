@@ -19,6 +19,10 @@ PyInstaller.__main__.run([
     "--windowed",
     "--noconfirm",
     "--paths", str(ROOT / "src"),
+    # pandas loads Excel readers lazily, so PyInstaller can't see them.
+    "--hidden-import", "openpyxl",
+    "--hidden-import", "xlrd",
+    "--collect-submodules", "openpyxl",
     "--add-data", f"{ROOT / 'mapping_profiles'}{sep}mapping_profiles",
     "--add-data", f"{ROOT / 'sample_data'}{sep}sample_data",
     "--distpath", str(ROOT / "dist"),

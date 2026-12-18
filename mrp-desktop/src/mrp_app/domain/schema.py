@@ -58,8 +58,11 @@ ITEMS = TableSpec(
 MOVEMENTS = TableSpec(
     "movements",
     required=("date", "item_code", "warehouse", "quantity", "movement_type"),
-    optional=("reference",),
+    # qty_in / qty_out: logs with separate "Add" and "Issue" columns instead of one
+    # quantity. They are turned into quantity + movement type on import, not stored.
+    optional=("reference", "qty_in", "qty_out"),
 )
+STORED_MOVEMENT_COLUMNS = ("date", "item_code", "warehouse", "quantity", "movement_type", "reference")
 
 ON_HAND = TableSpec(
     "on_hand",

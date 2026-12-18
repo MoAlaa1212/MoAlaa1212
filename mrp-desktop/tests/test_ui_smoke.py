@@ -50,3 +50,42 @@ def test_global_search(window):
     window.search.setText("v-belt")
     window._search_submit()
     assert window.pages["item360"].current == "SP-3002"
+
+
+def test_import_flow_with_column_dialog(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    import mrp_app.ui.main_window as mw
+    from mrp_app.ui.mapping_dialog import MappingDialog
+
+    f = tmp_path / "odoo_stock.txt"
+    f.write_text(
+        "Location\tProduct Code\tProduct/Name\tBrand\tUnit\tInventoried Quantity\n"
+        "CAI/Stock\tRM-1001\tSteel\tX\tSHT\t77\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mw, "user_profile_path", lambda: tmp_path / "profile.json")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(f)], "")))
+    shown = {}
+    monkeypatch.setattr(MappingDialog, "exec", lambda self: (shown.setdefault("guess", self.mapping()), MappingDialog.Accepted)[1])
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.setdefault("msg", a[2])))
+
+    window.import_dialog("on_hand")
+    assert shown["guess"].columns["item_code"] == "Product Code"
+    assert "1 of 1 rows imported" in shown["msg"], shown["msg"]
+    oh = window.store.load("on_hand")
+    assert oh.set_index(["item_code", "warehouse"]).loc[("RM-1001", "CAI"), "quantity"] == 77
+    assert (tmp_path / "profile.json").exists()
+
+
+def test_unexpected_error_is_reported_not_silent(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    import mrp_app.ui.main_window as mw
+
+    monkeypatch.setattr(mw, "log_path", lambda: tmp_path / "log.txt")
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(tmp_path / "nope.csv")], "")))
+    shown = {}
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.setdefault("msg", a[2])))
+    window.import_dialog("on_hand")
+    assert "nope.csv" in shown["msg"] and "✖" in shown["msg"]

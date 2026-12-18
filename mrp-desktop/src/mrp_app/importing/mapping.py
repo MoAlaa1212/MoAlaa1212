@@ -56,6 +56,30 @@ class MappingProfile:
             tables=tables,
         )
 
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "date_format": self.date_format,
+            "dayfirst": self.dayfirst,
+            "decimal": self.decimal,
+            "thousands": self.thousands,
+            "sheet": self.sheet,
+            "warehouse_aliases": self.warehouse_aliases,
+            "tables": {
+                name: {
+                    "columns": t.columns,
+                    "movement_types": t.movement_types,
+                    "signed_quantities": t.signed_quantities,
+                }
+                for name, t in self.tables.items()
+            },
+        }
+
+    def save(self, path: str | Path) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(self.to_dict(), fh, indent=2, ensure_ascii=False)
+
     @classmethod
     def load(cls, path: str | Path) -> "MappingProfile":
         with open(path, encoding="utf-8") as fh:

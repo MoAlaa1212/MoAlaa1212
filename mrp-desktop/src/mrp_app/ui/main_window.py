@@ -26,10 +26,11 @@ from PySide6.QtWidgets import (
 
 from mrp_app import __version__
 from mrp_app.analysis.engine import Analysis, Settings
-from mrp_app.importing.importer import ImportError_, import_file
+from mrp_app.importing.importer import ImportError_, MappingNeeded, import_file, preview_file
 from mrp_app.importing.mapping import MappingProfile
 from mrp_app.storage.db import AlreadyImported, Store
 from mrp_app.ui import pages as P
+from mrp_app.ui.mapping_dialog import MappingDialog
 from mrp_app.ui.style import QSS
 
 APP_NAME = "MRP Analyzer"
@@ -48,10 +49,33 @@ NAV = [
 ]
 
 
-def default_workspace() -> Path:
+def app_dir() -> Path:
     base = Path.home() / "Documents" / APP_NAME
     base.mkdir(parents=True, exist_ok=True)
-    return base / "workspace.db"
+    return base
+
+
+def default_workspace() -> Path:
+    return app_dir() / "workspace.db"
+
+
+def user_profile_path() -> Path:
+    return app_dir() / "mapping_profile.json"
+
+
+def log_path() -> Path:
+    return app_dir() / "mrp-analyzer.log"
+
+
+def log_error(context: str) -> None:
+    import traceback
+    from datetime import datetime
+
+    try:
+        with open(log_path(), "a", encoding="utf-8") as fh:
+            fh.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {context}\n{traceback.format_exc()}")
+    except OSError:
+        pass
 
 
 def bundled_path(*parts: str) -> Path:
@@ -187,20 +211,59 @@ class MainWindow(QMainWindow):
     # ---- data -------------------------------------------------------------------
     def import_dialog(self, table: str) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Import export", "", "ERP / WMS exports (*.csv *.txt *.xlsx *.xlsm *.xls)"
+            self, "Import export", "", "ERP / WMS exports (*.csv *.txt *.tsv *.xlsx *.xlsm *.xls);;All files (*)"
         )
-        messages = []
+        if not paths:
+            return
+        messages: list[str] = []
+        mapping = None  # confirmed once, reused for the other files of this batch
         for p in paths:
+            name = Path(p).name
             try:
-                result = import_file(p, table, self.profile)
+                if mapping is None:
+                    mapping = self._confirm_mapping(Path(p), table)
+                    if mapping is None:
+                        messages.append(f"{name}: cancelled")
+                        continue
+                try:
+                    result = import_file(p, table, self.profile, mapping=mapping)
+                except MappingNeeded as need:
+                    mapping = self._confirm_mapping(Path(p), table, need.preview)
+                    if mapping is None:
+                        messages.append(f"{name}: cancelled")
+                        continue
+                    result = import_file(p, table, self.profile, mapping=mapping)
                 self.store.save(result)
-                messages.append(f"{Path(p).name}: {result.rows_imported:,} of {result.rows_read:,} rows imported")
-                messages.extend(f"   ⚠ {e}" for e in result.errors)
+                messages.append(f"✔ {name}: {result.rows_imported:,} of {result.rows_read:,} rows imported")
+                messages.extend(f"      ⚠ {e}" for e in result.errors)
             except (ImportError_, AlreadyImported) as exc:
-                messages.append(f"{Path(p).name}: {exc}")
+                messages.append(f"✖ {exc}")
+            except Exception as exc:  # never fail silently
+                log_error(f"Import of {p} as {table} failed")
+                messages.append(f"✖ {name}: {type(exc).__name__}: {exc}\n      Details saved to {log_path()}")
         if messages:
             QMessageBox.information(self, "Import", "\n".join(messages))
-            self.refresh()
+        self.refresh()
+
+    def _confirm_mapping(self, path: Path, table: str, preview=None):
+        """Show the column-matching dialog; returns the chosen mapping or None."""
+        preview = preview or preview_file(path, table, self.profile)
+        dlg = MappingDialog(path, table, preview, self.profile.tables.get(table), self)
+        if dlg.exec() != MappingDialog.Accepted:
+            return None
+        mapping = dlg.mapping()
+        if dlg.remember.isChecked():
+            old = self.profile.tables.get(table)
+            if old is not None:
+                mapping.movement_types = {**old.movement_types, **mapping.movement_types}
+            self.profile.tables[table] = mapping
+            if self.profile.name in ("Generic ERP export", "built-in"):
+                self.profile.name = "My ERP"
+            try:
+                self.profile.save(user_profile_path())
+            except OSError:
+                log_error("Saving mapping profile failed")
+        return mapping
 
     def open_workspace(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -270,8 +333,22 @@ def run(argv: list[str]) -> int:
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
-    profile_path = bundled_path("mapping_profiles", "default.json")
-    profile = MappingProfile.load(profile_path) if profile_path.exists() else MappingProfile("built-in")
+    def excepthook(exc_type, exc, tb):
+        import traceback
+
+        with open(log_path(), "a", encoding="utf-8") as fh:
+            fh.write("".join(traceback.format_exception(exc_type, exc, tb)))
+        QMessageBox.critical(None, APP_NAME, f"Something went wrong: {exc}\n\nDetails saved to {log_path()}")
+
+    sys.excepthook = excepthook
+    profile = MappingProfile("built-in", thousands=",")
+    for candidate in (user_profile_path(), bundled_path("mapping_profiles", "default.json")):
+        try:
+            if candidate.exists():
+                profile = MappingProfile.load(candidate)
+                break
+        except (OSError, ValueError):
+            log_error(f"Could not read mapping profile {candidate}")
     window = MainWindow(Store(default_workspace()), profile)
     window.show()
     return app.exec()

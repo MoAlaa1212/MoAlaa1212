@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mrp_app.domain.schema import TABLES
+from mrp_app.domain.schema import STORED_MOVEMENT_COLUMNS, TABLES
 from mrp_app.importing.importer import ImportResult
 
 SCHEMA = """
@@ -109,6 +109,7 @@ class Store:
                 df[col] = pd.to_datetime(df[col]).dt.strftime("%Y-%m-%d")
 
         if result.table == "movements":
+            df = df[[c for c in STORED_MOVEMENT_COLUMNS if c in df.columns]].copy()
             df["batch_id"] = batch_id
             df.to_sql("movements", self.conn, if_exists="append", index=False)
         elif result.table == "items":
@@ -136,7 +137,7 @@ class Store:
     def load(self, table: str) -> pd.DataFrame:
         if table not in TABLES:
             raise ValueError(table)
-        cols = ",".join(TABLES[table].columns)
+        cols = ",".join(STORED_MOVEMENT_COLUMNS if table == "movements" else TABLES[table].columns)
         df = pd.read_sql_query(f"SELECT {cols} FROM {table}", self.conn)
         for col in ("date", "snapshot_date", "due_date"):
             if col in df.columns:
