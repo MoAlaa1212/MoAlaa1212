@@ -48,12 +48,15 @@ so they are unit-tested directly.
 
 | Table | Key columns | Load rule |
 |---|---|---|
-| `movements` | date, item_code, warehouse, quantity, movement_type, reference | Appended. A file already imported (same SHA-256) is refused, so nothing double-counts |
+| `movements` | date, item_code, warehouse, quantity, movement_type, reference; optional po_number, supplier, lot, production_date, expiry_date, cost_center, department, work_order, sales_order, customer | Appended. A file already imported (same SHA-256) is refused, so nothing double-counts |
 | `on_hand` | item_code, warehouse, quantity, snapshot_date | Replaced on each import (current snapshot) |
 | `items` | item_code, description, uom, category, unit_cost, lead_time_days, moq, order_multiple, service_level | Upserted by item_code |
-| `open_orders` | item_code, warehouse, quantity, due_date, reference | Replaced on each import |
+| `open_orders` | item_code, warehouse, quantity, due_date, reference, supplier, order_date | Replaced on each import |
+| `purchase_orders` | po_number, item_code, order_date, supplier, warehouse, quantity, due_date, receipt_date, received_qty | Upserted by PO number + item |
 | `wms_stock` | item_code, warehouse, quantity, location, lot, uom, snapshot_date | Replaced on each import |
 | `import_batches` | file, hash, rows read / imported, time | Audit trail of every import |
+
+A database made by an older version gets the new columns added when it is opened.
 
 Movement types: `issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
 
@@ -110,6 +113,26 @@ the Settings tab holds the defaults for items that don't have them.
 - Tolerance: a difference up to N units or P % of the ERP quantity counts as a match.
 - Difference value = (WMS − ERP) × unit cost from the item master.
 
+**Demand forecast** (`analysis/forecast.py`)
+- Monthly company-wide (and per warehouse) demand; an unfinished last month is left out.
+- 24+ months: multiplicative seasonal indices plus damped trend (SEASONAL).
+  6+ months: damped Holt trend, φ = 0.9, smoothing chosen by lowest one-step error (TREND).
+  Fewer: the average (AVERAGE). No demand in the last 6 months: NO DEMAND.
+- Accuracy = 1 − WAPE of one-step-ahead fits on the history.
+- Replenishment plans on the forecast daily demand over the horizon (Settings can switch
+  it off); demand variability for safety stock still comes from history.
+
+**Supplier lead time** (`analysis/lead_time.py`)
+- Per PO line: lead time = first receipt − order date; delay = first receipt − due date.
+  Receipt date from the PO export, or else from receipts in the movement log with the same
+  PO number and item (case and spaces ignored).
+- Status: RECEIVED (full), PARTIAL, LATE (nothing received, past due), OPEN.
+- Per supplier, item and item + supplier: lines, average, median, P90, spread, on-time %
+  (within grace days), average delay, fill rate.
+- Once an item has 3+ received lines (Settings), its measured average replaces the
+  item master lead time and safety stock becomes
+  z × √(L × σ_demand² + d² × σ_lead²).
+
 ## Linking
 
 `analysis/engine.py` builds one `Analysis` from the workspace and settings. Every
@@ -123,6 +146,5 @@ is what Item 360 shows.
 - Mapping-profile editor in the UI (preview the file, pick columns from dropdowns).
 - Date-range filters and saved views.
 - Bin-level WMS comparison (needs bin-level ERP stock) and lot/expiry checks.
-- Forecasting beyond moving averages (seasonality, trend) for A items.
 - BOM explosion for manufactured items (true MRP: finished-goods demand → components).
 - Signed installer (MSIX or Inno Setup) and auto-update.

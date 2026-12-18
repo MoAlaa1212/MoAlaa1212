@@ -160,3 +160,18 @@ def test_bilingual_transaction_log_with_add_and_issue_columns(tmp_path, empty_pr
                    ("ALX", "transfer_in", 20), ("CAI", "issue", 5)]
     assert r.data["date"].iloc[0].strftime("%Y-%m-%d") == "2026-06-01"
     assert r.data["reference"].iloc[0] == "D1"
+
+
+def test_bilingual_log_detail_columns_are_detected(empty_profile):
+    from mrp_app.importing.autodetect import guess_mapping
+
+    g = guess_mapping(BILINGUAL_HEADERS, "movements")
+    want = {
+        "po_number": "PO.\nأمر التوريد", "supplier": "Supplier\nالمورد", "customer": "Customer\nالعميل",
+        "cost_center": "Cost Center\nمراكز التكلفة", "department": "Request Dep.\nالقسم الطالب",
+        "work_order": "WO\nامر العمل", "sales_order": "SO\nأمر البيع",
+        "lot": "Shipment Batch Number\nرقم الباتش للشحنة", "expiry_date": "Expire Date\nتاريخ انتهاء الصلاحية",
+        "production_date": "Production Date\nتاريخ الانتاج ",
+    }
+    for canon, header in want.items():
+        assert g.get(canon) == header, canon

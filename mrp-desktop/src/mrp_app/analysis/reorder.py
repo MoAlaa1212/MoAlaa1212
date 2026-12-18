@@ -2,7 +2,8 @@
 
 For each item (per warehouse, or company-wide):
 
-    safety_stock   = z(service_level) * std_daily * sqrt(lead_time_days)
+    safety_stock   = z(service_level) * sqrt(L * std_daily^2 + avg_daily^2 * std_lead^2)
+                     (std_lead: spread of measured supplier lead time, 0 if unknown)
     reorder_point  = avg_daily * lead_time_days + safety_stock
     available      = on_hand + on_order
     target_stock   = reorder_point + avg_daily * review_period_days
@@ -93,7 +94,8 @@ def recommendations(
     for col in ("total_qty", "avg_daily", "std_daily", "on_hand", "on_order"):
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-    item_cols = ["item_code", "description", "unit_cost", "lead_time_days", "moq", "order_multiple", "service_level"]
+    item_cols = ["item_code", "description", "unit_cost", "lead_time_days", "lead_time_std", "moq",
+                 "order_multiple", "service_level"]
     if items is not None and not items.empty:
         df = df.merge(items[[c for c in item_cols if c in items.columns]], on="item_code", how="left")
     for col in item_cols[1:]:
@@ -114,7 +116,9 @@ def recommendations(
     service = df["service_level"].fillna(params.default_service_level)
     z = service.map(z_value)
 
-    df["safety_stock"] = z * df["std_daily"] * np.sqrt(lead)
+    lead_std = df["lead_time_std"].fillna(0.0)
+    df["lead_time_days"] = lead
+    df["safety_stock"] = z * np.sqrt(lead * df["std_daily"] ** 2 + d ** 2 * lead_std ** 2)
     df["reorder_point"] = d * lead + df["safety_stock"]
     df["available"] = df["on_hand"] + df["on_order"]
     df["days_of_cover"] = np.where(d > 0, df["on_hand"] / d.replace(0, np.nan), np.inf)
@@ -146,7 +150,7 @@ def recommendations(
     )
     cols = keys + [
         "description", "status", "abc", "on_hand", "on_order", "available",
-        "avg_daily", "forecast_daily", "demand_basis", "std_daily", "days_of_cover", "safety_stock",
+        "avg_daily", "forecast_daily", "demand_basis", "std_daily", "days_of_cover", "lead_time_days", "safety_stock",
         "reorder_point", "suggested_qty", "total_qty", "consumption_value",
     ]
     return df[cols].reset_index(drop=True)

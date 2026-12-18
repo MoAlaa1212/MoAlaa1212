@@ -15,6 +15,7 @@ import pandas as pd
 from mrp_app.analysis.classification import ClassParams, movement_class, xyz_class
 from mrp_app.analysis.consumption import consumption_summary, monthly_consumption
 from mrp_app.analysis.forecast import ForecastParams, forecast_items
+from mrp_app.analysis.lead_time import LeadTimeParams, lead_time_stats, planning_lead_times, po_lines
 from mrp_app.analysis.reconcile import ReconcileParams, reconcile, reconcile_summary
 from mrp_app.analysis.reorder import ReorderParams, recommendations, transfer_candidates
 
@@ -27,6 +28,7 @@ class Settings:
     classes: ClassParams = field(default_factory=ClassParams)
     reconcile: ReconcileParams = field(default_factory=ReconcileParams)
     forecast: ForecastParams = field(default_factory=ForecastParams)
+    lead_time: LeadTimeParams = field(default_factory=LeadTimeParams)
 
 
 def _frame(df: pd.DataFrame | None, cols: list[str]) -> pd.DataFrame:
@@ -42,6 +44,7 @@ class Analysis:
         open_orders: pd.DataFrame | None = None,
         wms_stock: pd.DataFrame | None = None,
         settings: Settings | None = None,
+        purchase_orders: pd.DataFrame | None = None,
     ):
         self.settings = settings or Settings()
         self.movements = _frame(movements, ["date", "item_code", "warehouse", "quantity", "movement_type"])
@@ -49,6 +52,7 @@ class Analysis:
         self.items = _frame(items, ["item_code"])
         self.open_orders = _frame(open_orders, ["item_code", "warehouse", "quantity"])
         self.wms_stock = _frame(wms_stock, ["item_code", "warehouse", "quantity"])
+        self.purchase_orders = _frame(purchase_orders, ["po_number", "item_code", "order_date"])
         self.as_of = (
             self.movements["date"].max() if not self.movements.empty else pd.Timestamp.today()
         ).normalize()
@@ -57,8 +61,14 @@ class Analysis:
     # ------------------------------------------------------------------------------
     def _run(self) -> None:
         s = self.settings
+        self.po_lines = po_lines(self.purchase_orders, self.movements, pd.Timestamp.today(), s.lead_time)
+        self.lead_items = lead_time_stats(self.po_lines, ["item_code"])
+        self.lead_suppliers = lead_time_stats(self.po_lines, ["supplier"])
+        self.lead_item_suppliers = lead_time_stats(self.po_lines, ["item_code", "supplier"])
+        self.lead_plan = planning_lead_times(self.lead_items, self.items, s.reorder.default_lead_time_days, s.lead_time)
+        plan_items = self._planning_items()
         common = dict(
-            movements=self.movements, on_hand=self.on_hand, items=self.items,
+            movements=self.movements, on_hand=self.on_hand, items=plan_items,
             open_orders=self.open_orders, params=s.reorder,
         )
         self.forecast_company, self.forecast_monthly = forecast_items(self.movements, "company", s.forecast)
@@ -74,6 +84,21 @@ class Analysis:
         self.recon_summary = reconcile_summary(self.recon)
         self.item_profile = self._item_profile()
 
+    def _planning_items(self) -> pd.DataFrame:
+        """Item master with the lead time replenishment should plan on."""
+        items = self.items.copy()
+        if self.lead_plan.empty:
+            return items
+        plan = self.lead_plan.set_index("item_code")
+        if items.empty:
+            items = pd.DataFrame({"item_code": plan.index})
+        codes = items["item_code"]
+        measured = codes.map(plan["lead_time_source"]).eq("measured")
+        master = items["lead_time_days"] if "lead_time_days" in items else pd.Series(np.nan, index=items.index)
+        items["lead_time_days"] = np.where(measured, codes.map(plan["lead_time_days"]), master)
+        items["lead_time_std"] = np.where(measured, codes.map(plan["lead_time_std"]), 0.0)
+        return items
+
     def _item_profile(self) -> pd.DataFrame:
         """One row per item linking master data, stock, demand, classes and gaps."""
         rec = self.rec_company.set_index("item_code")
@@ -86,7 +111,22 @@ class Analysis:
         master = self.items.set_index("item_code") if not self.items.empty else pd.DataFrame()
         for col in ("description", "category", "uom", "unit_cost", "lead_time_days", "moq"):
             df[col] = master[col].reindex(codes) if col in master else np.nan
-        df["lead_time_days"] = df["lead_time_days"].fillna(self.settings.reorder.default_lead_time_days)
+        df["lead_time_days"] = pd.to_numeric(df["lead_time_days"], errors="coerce").astype(float).fillna(
+            self.settings.reorder.default_lead_time_days)
+        plan = self.lead_plan.set_index("item_code") if not self.lead_plan.empty else pd.DataFrame()
+        df["lead_time_source"] = plan["lead_time_source"].reindex(codes).fillna("default") if "lead_time_source" in plan else "default"
+        measured = df["lead_time_source"].eq("measured")
+        if measured.any():
+            df.loc[measured, "lead_time_days"] = plan["lead_time_days"].reindex(codes)[measured]
+        li = self.lead_items.set_index("item_code") if not self.lead_items.empty else pd.DataFrame()
+        for src, dst in (("avg_lead_days", "measured_lead_days"), ("p90_lead_days", "p90_lead_days"),
+                         ("on_time_pct", "on_time_pct"), ("received_lines", "po_receipts")):
+            df[dst] = li[src].reindex(codes) if src in li else np.nan
+        main_supplier = (
+            self.po_lines.groupby("item_code")["supplier"].agg(lambda s: s.value_counts().index[0])
+            if not self.po_lines.empty else pd.Series(dtype=object)
+        )
+        df["main_supplier"] = main_supplier.reindex(codes)
 
         for col in ("on_hand", "on_order", "avg_daily", "std_daily", "reorder_point", "suggested_qty", "total_qty"):
             df[col] = rec[col].reindex(codes).fillna(0.0) if col in rec else 0.0
@@ -117,7 +157,8 @@ class Analysis:
             "description", "category", "movement_class", "abc", "xyz", "reorder_status",
             "on_hand", "on_order", "stock_value", "avg_daily", "forecast_next_month", "forecast_next_3_months",
             "trend_pct_month", "forecast_method", "forecast_accuracy", "days_of_cover", "turnover",
-            "lead_time_days", "reorder_point", "suggested_qty", "last_demand_date",
+            "lead_time_days", "lead_time_source", "measured_lead_days", "p90_lead_days", "on_time_pct",
+            "po_receipts", "main_supplier", "reorder_point", "suggested_qty", "last_demand_date",
             "days_since_demand", "warehouses", "wms_gap_lines", "wms_gap_qty",
             "unit_cost", "uom", "moq", "total_qty",
         ]
@@ -166,6 +207,8 @@ class Analysis:
             "monthly": series,
             "movements": m.head(200),
             "open_orders": self.open_orders[self.open_orders["item_code"] == item_code],
+            "po_lines": self.po_lines[self.po_lines["item_code"] == item_code],
+            "suppliers": self.lead_item_suppliers[self.lead_item_suppliers["item_code"] == item_code],
             "wms": self.recon[self.recon["item_code"] == item_code] if not self.recon.empty else self.recon,
             "transfers": self.transfers[self.transfers["item_code"] == item_code],
         }

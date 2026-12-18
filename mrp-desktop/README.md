@@ -28,6 +28,8 @@ and WMS gaps on one page.
 | Stock health | Fast, slow, non-moving and dead stock with the value tied up in each ([screenshot](docs/screens/health.png)) |
 | Consumption | Demand per warehouse and company-wide, monthly table |
 | WMS vs ERP | Matches WMS stock (bins/lots) to ERP stock and lists every gap: quantity differences, missing in WMS, missing in ERP, unit mismatches, items not in the item master ([screenshot](docs/screens/wms.png)) |
+| Forecast | Next-month and 3-month demand per item: seasonal with 2+ years of history, damped trend, or average; with forecast accuracy. Reorder points plan on it ([screenshot](docs/screens/forecast.png)) |
+| Suppliers & lead time | Real lead time from PO order dates to receipts, supplier on-time %, fill rate, late open POs; measured lead time and its spread feed safety stock ([screenshot](docs/screens/suppliers.png)) |
 | Data / Settings | Imports with history; thresholds for reorder, movement classes and tolerances |
 
 Details:
@@ -125,6 +127,7 @@ unexpected error is written to `%LOCALAPPDATA%\MRP\mrp-analyzer.log`.
 | Stock on hand by location (today) | item, warehouse or location, quantity |
 | Item master with cost (optional, improves results) | item, description, unit cost; optional category, unit, lead time, MOQ |
 | Open purchase orders (optional) | item, warehouse, outstanding quantity |
+| Purchase order lines, open and closed (optional, for lead time) | PO number, item, order date; optional supplier, quantity, due date, receipt date, received qty. Without a receipt date, receipts in the movement log with the same PO number are used |
 | WMS stock on hand, same day as the ERP snapshot | item, warehouse or location, quantity; optional bin, lot, unit |
 
 ## Development

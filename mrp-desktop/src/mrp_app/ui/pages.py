@@ -231,18 +231,20 @@ class Item360Page(Page):
 
         split = QSplitter(Qt.Horizontal)
         chart_card = Card()
-        chart_card.body.addWidget(section_title("Monthly consumption and forecast (company-wide)"))
+        chart_card.body.addWidget(section_title("Monthly consumption (gold) and forecast (grey)"))
         self.chart = BarChart()
         chart_card.body.addWidget(self.chart)
         self.tabs = QTabWidget()
         self.wh = self.table()
         self.moves = self.table(("warehouse", "movement_type"))
         self.pos = self.table()
+        self.po_hist = self.table(("supplier", "status"))
         self.wms = self.table()
         self.transfers = self.table()
         self.tabs.addTab(self.wh, "By warehouse")
         self.tabs.addTab(self.moves, "Movements")
         self.tabs.addTab(self.pos, "Open POs")
+        self.tabs.addTab(self.po_hist, "PO history")
         self.tabs.addTab(self.wms, "WMS vs ERP")
         self.tabs.addTab(self.transfers, "Transfers")
         split.addWidget(chart_card)
@@ -286,7 +288,12 @@ class Item360Page(Page):
         cover = p["days_of_cover"]
         self.cards["cover"].set("∞" if math.isinf(cover) else f"{cover:,.0f} days",
                                 f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
-        self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"reorder point {p['reorder_point']:,.0f}")
+        src = p.get("lead_time_source", "")
+        lead_note = {"measured": f"measured from {int(p['po_receipts'])} receipts",
+                     "item master": "from the item master", "default": "default (no data)"}.get(src, "")
+        if src == "measured" and p.get("on_time_pct") == p.get("on_time_pct") and p.get("on_time_pct") is not None:
+            lead_note += f" · on time {p['on_time_pct']:.0%}"
+        self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"{lead_note} · reorder point {p['reorder_point']:,.0f}")
         self.cards["class"].set(p["movement_class"], f"ABC {p['abc']} · XYZ {p['xyz'] or '–'}")
         self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(p['movement_class'], GOLD)}")
         self.cards["reorder"].set(p["reorder_status"] or "–", f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
@@ -298,13 +305,21 @@ class Item360Page(Page):
         values = [float(v) for v in monthly.values]
         colors = [GOLD] * len(values)
         for m, v in fseries.items():
-            labels.append(pd.Timestamp(str(m)).strftime("%b") + "*")
+            labels.append(pd.Timestamp(str(m)).strftime("%b"))
             values.append(float(v))
             colors.append(MUTED)
+        if len(labels) > 8:  # keep every month readable on a narrow chart
+            labels = [lbl[0] for lbl in labels]
+        # Chart categories must be unique: pad repeats with invisible zero-width spaces.
+        seen: dict[str, int] = {}
+        for i, lbl in enumerate(labels):
+            seen[lbl] = seen.get(lbl, -1) + 1
+            labels[i] = lbl + "\u200b" * seen[lbl]
         self.chart.set_data(labels, values, colors)
         self.wh.set_frame(d["warehouses"])
         self.moves.set_frame(d["movements"])
         self.pos.set_frame(d["open_orders"])
+        self.po_hist.set_frame(d["po_lines"])
         self.wms.set_frame(d["wms"])
         self.transfers.set_frame(d["transfers"])
 
@@ -428,6 +443,66 @@ class ReplenishmentPage(Page):
 
     def export_frames(self):
         return {"Replenishment": self.rec.frame(), "Transfers": self.transfers.frame()}
+
+
+# ---------------------------------------------------------------------------------
+class SuppliersPage(Page):
+    title = "Suppliers & lead time"
+    subtitle = ("Real lead time from purchase order dates to receipts, on-time delivery and late open POs. "
+                "Once an item has enough receipts, replenishment plans on its measured lead time and adds "
+                "its spread to safety stock. Import 'Purchase order lines' on the Data page.")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.cards = {
+            "lead": KpiCard("Average lead time"),
+            "on_time": KpiCard("On-time delivery"),
+            "late": KpiCard("Late open PO lines"),
+            "measured": KpiCard("Items on measured lead time"),
+        }
+        for i, c in enumerate(self.cards.values()):
+            grid.addWidget(c, 0, i)
+        self.lay.addLayout(grid)
+        self.tabs = QTabWidget()
+        self.suppliers = self.table()
+        self.items = self.table(("supplier",))
+        self.lines = self.table(("supplier", "status"))
+        self.tabs.addTab(self.suppliers, "Supplier scorecard")
+        self.tabs.addTab(self.items, "Lead time by item")
+        self.tabs.addTab(self.lines, "PO lines")
+        self.lay.addWidget(self.tabs, 1)
+
+    def update_analysis(self, a):
+        super().update_analysis(a)
+        lines = a.po_lines
+        lead = lines["lead_days"].dropna()
+        if lead.empty:
+            self.cards["lead"].set("–", "no received PO lines yet")
+        else:
+            self.cards["lead"].set(f"{lead.mean():,.1f} days", f"P90 {lead.quantile(0.9):,.0f} days · {lead.size} receipts")
+        ot = lines["on_time"].dropna()
+        self.cards["on_time"].set(f"{ot.astype(bool).mean():.0%}" if ot.size else "–",
+                                  f"of {ot.size} lines with a due date" if ot.size else "needs due dates on POs")
+        late = int((lines["status"] == "LATE").sum())
+        self.cards["late"].set(str(late), "past due, nothing received")
+        self.cards["late"].value.setStyleSheet(f"color: {STATUS_COLORS.get('REORDER', GOLD)}" if late else "")
+        plan = a.lead_plan
+        n = int((plan["lead_time_source"] == "measured").sum()) if not plan.empty else 0
+        self.cards["measured"].set(str(n), f"min {a.settings.lead_time.min_samples} receipts each")
+        self.suppliers.set_frame(a.lead_suppliers)
+        self.items.set_frame(a.lead_item_suppliers)
+        self.lines.set_frame(lines)
+
+    def apply_filters(self, filters):
+        self.tabs.setCurrentWidget(self.lines)
+        for k, v in filters.items():
+            self.lines.set_filter(k, v)
+
+    def export_frames(self):
+        return {"Suppliers": self.suppliers.frame(), "Lead time by item": self.items.frame(),
+                "PO lines": self.lines.frame()}
 
 
 # ---------------------------------------------------------------------------------
@@ -582,6 +657,7 @@ class DataPage(Page):
         "on_hand": "ERP stock on hand",
         "items": "Item master",
         "open_orders": "Open purchase orders",
+        "purchase_orders": "Purchase order lines (history)",
         "wms_stock": "WMS stock (bins / lots)",
     }
 
@@ -638,7 +714,8 @@ class SettingsPage(Page):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         inner = QWidget()
-        cols = QHBoxLayout(inner)
+        cols = QGridLayout(inner)
+        cols.setSpacing(12)
         self.inputs: list[tuple[object, str, QDoubleSpinBox | QSpinBox, float]] = []
 
         def group(title: str, target, specs):
@@ -656,7 +733,9 @@ class SettingsPage(Page):
                 form.addRow(label, box)
             card.body.addLayout(form)
             card.body.addStretch()
-            cols.addWidget(card)
+            n = cols.count()
+            cols.addWidget(card, n // 2, n % 2)
+            return card
 
         group("Replenishment", settings.reorder, [
             ("default_lead_time_days", "Default lead time (days)", 0, 365, 1, 0, 1),
@@ -671,14 +750,21 @@ class SettingsPage(Page):
             ("xyz_x_cv", "X (steady) if CV ≤", 0.05, 5, 0.05, 2, 1),
             ("xyz_y_cv", "Y (variable) if CV ≤", 0.05, 10, 0.05, 2, 1),
         ])
-        group("Forecast", settings.forecast, [
+        forecast_card = group("Forecast", settings.forecast, [
             ("horizon", "Forecast horizon (months)", 1, 24, 1, None, 1),
             ("min_trend_months", "Trend needs at least (months)", 3, 36, 1, None, 1),
             ("min_seasonal_months", "Seasonality needs at least (months)", 13, 60, 1, None, 1),
         ])
+        lead_card = group("Supplier lead time", settings.lead_time, [
+            ("min_samples", "Use measured lead time after (receipts)", 1, 50, 1, None, 1),
+            ("grace_days", "On time if late by at most (days)", 0, 30, 1, None, 1),
+        ])
+        self.use_measured = QCheckBox("Plan on measured supplier lead time")
+        self.use_measured.setChecked(settings.lead_time.use_measured)
+        lead_card.body.insertWidget(1, self.use_measured)
         self.use_forecast = QCheckBox("Plan reorder points on the forecast")
         self.use_forecast.setChecked(settings.reorder.use_forecast)
-        cols.itemAt(cols.count() - 1).widget().body.insertWidget(1, self.use_forecast)
+        forecast_card.body.insertWidget(1, self.use_forecast)
         scroll.setWidget(inner)
         self.lay.addWidget(scroll, 1)
         apply = QPushButton("Apply and recalculate")
@@ -694,4 +780,5 @@ class SettingsPage(Page):
             value = box.value() / scale
             setattr(target, name, int(value) if isinstance(box, QSpinBox) else value)
         self.settings.reorder.use_forecast = self.use_forecast.isChecked()
+        self.settings.lead_time.use_measured = self.use_measured.isChecked()
         self.changed.emit()

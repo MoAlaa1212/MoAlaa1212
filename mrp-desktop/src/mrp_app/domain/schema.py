@@ -60,9 +60,21 @@ MOVEMENTS = TableSpec(
     required=("date", "item_code", "warehouse", "quantity", "movement_type"),
     # qty_in / qty_out: logs with separate "Add" and "Issue" columns instead of one
     # quantity. They are turned into quantity + movement type on import, not stored.
-    optional=("reference", "qty_in", "qty_out"),
+    # The rest link a movement to its purchase order, batch and who used it; they feed
+    # lead time, expiry (FEFO) and cost-center analysis when the export has them.
+    optional=(
+        "reference", "qty_in", "qty_out",
+        "po_number", "supplier", "lot", "production_date", "expiry_date",
+        "cost_center", "department", "work_order", "sales_order", "customer",
+    ),
 )
-STORED_MOVEMENT_COLUMNS = ("date", "item_code", "warehouse", "quantity", "movement_type", "reference")
+MOVEMENT_DETAIL_COLUMNS = (
+    "po_number", "supplier", "lot", "production_date", "expiry_date",
+    "cost_center", "department", "work_order", "sales_order", "customer",
+)
+STORED_MOVEMENT_COLUMNS = (
+    "date", "item_code", "warehouse", "quantity", "movement_type", "reference",
+) + MOVEMENT_DETAIL_COLUMNS
 
 ON_HAND = TableSpec(
     "on_hand",
@@ -73,7 +85,15 @@ ON_HAND = TableSpec(
 OPEN_ORDERS = TableSpec(
     "open_orders",
     required=("item_code", "warehouse", "quantity"),
-    optional=("due_date", "reference"),
+    optional=("due_date", "reference", "supplier", "order_date"),
+)
+
+# Purchase order lines, open and closed, for supplier lead time. The receipt date can
+# come from this export or from receipts in the movement log carrying the PO number.
+PURCHASE_ORDERS = TableSpec(
+    "purchase_orders",
+    required=("po_number", "item_code", "order_date"),
+    optional=("supplier", "warehouse", "quantity", "due_date", "receipt_date", "received_qty"),
 )
 
 # Stock as the warehouse management system sees it, for WMS vs ERP reconciliation.
@@ -85,5 +105,10 @@ WMS_STOCK = TableSpec(
 )
 
 TABLES: dict[str, TableSpec] = {
-    t.name: t for t in (ITEMS, MOVEMENTS, ON_HAND, OPEN_ORDERS, WMS_STOCK)
+    t.name: t for t in (ITEMS, MOVEMENTS, ON_HAND, OPEN_ORDERS, WMS_STOCK, PURCHASE_ORDERS)
 }
+
+# Columns that hold dates, in any table.
+DATE_COLUMNS = (
+    "date", "snapshot_date", "due_date", "order_date", "receipt_date", "production_date", "expiry_date",
+)

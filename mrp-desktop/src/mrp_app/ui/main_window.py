@@ -38,7 +38,7 @@ from mrp_app.ui.style import QSS
 from mrp_app.ui.worker import Background
 
 APP_NAME = "MRP"
-TABLES = ("movements", "on_hand", "items", "open_orders", "wms_stock")
+TABLES = ("movements", "on_hand", "items", "open_orders", "wms_stock", "purchase_orders")
 
 NAV = [
     ("dashboard", "Dashboard", "\U0001F4CA"),
@@ -46,6 +46,7 @@ NAV = [
     ("item360", "Item 360", "\U0001F50D"),
     ("forecast", "Forecast", "\U0001F52E"),
     ("replenishment", "Replenishment", "\U0001F6D2"),
+    ("suppliers", "Suppliers & lead time", "\U0001F69A"),
     ("health", "Stock health", "\U0001F321"),
     ("consumption", "Consumption", "\U0001F4C8"),
     ("wms", "WMS vs ERP", "\U0001F504"),
@@ -172,6 +173,7 @@ class MainWindow(QMainWindow):
             "item360": P.Item360Page(),
             "forecast": P.ForecastPage(),
             "replenishment": P.ReplenishmentPage(),
+            "suppliers": P.SuppliersPage(),
             "health": P.HealthPage(),
             "consumption": P.ConsumptionPage(),
             "wms": P.WmsPage(),
@@ -421,7 +423,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _analyse(frames, settings) -> Analysis:
         f = frames
-        return Analysis(f["movements"], f["on_hand"], f["items"], f["open_orders"], f["wms_stock"], settings)
+        return Analysis(f["movements"], f["on_hand"], f["items"], f["open_orders"], f["wms_stock"], settings,
+                        purchase_orders=f["purchase_orders"])
 
     def recalculate(self) -> None:
         frames, settings = self.frames, self.settings

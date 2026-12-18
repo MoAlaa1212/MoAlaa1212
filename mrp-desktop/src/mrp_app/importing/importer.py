@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from mrp_app.domain.schema import DATE_COLUMNS as SCHEMA_DATE_COLUMNS
 from mrp_app.domain.schema import TABLES, MovementType
 from mrp_app.importing.autodetect import (
     FROM_LOCATION,
@@ -41,8 +42,9 @@ NUMERIC_COLUMNS = {
     "service_level",
     "qty_in",
     "qty_out",
+    "received_qty",
 }
-DATE_COLUMNS = {"date", "snapshot_date", "due_date"}
+DATE_COLUMNS = set(SCHEMA_DATE_COLUMNS)
 
 
 class ImportError_(Exception):
@@ -373,7 +375,9 @@ def import_file(
         elif col in DATE_COLUMNS:
             df[col] = _to_date(df[col], profile)
         else:
-            df[col] = df[col].astype("string").str.strip().replace("", pd.NA).astype(object)
+            # Codes read from Excel number cells come back as "1234.0": drop the ".0".
+            df[col] = (df[col].astype("string").str.strip().str.replace(r"^(\d+)\.0$", r"\1", regex=True)
+                       .replace("", pd.NA).astype(object))
             df[col] = df[col].where(df[col].notna(), None)
 
     in_out = "qty_in" in df.columns or "qty_out" in df.columns

@@ -10,6 +10,9 @@ Load rules per table:
   - on_hand:     replaced: each import is the current stock snapshot.
   - open_orders: replaced: each import is the current open PO list.
   - wms_stock:   replaced: each import is the current WMS stock snapshot.
+  - purchase_orders: upserted by PO number + item (a newer export of the same PO wins).
+
+Databases from older versions are upgraded on open: missing columns are added.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mrp_app.domain.schema import STORED_MOVEMENT_COLUMNS, TABLES
+from mrp_app.domain.schema import DATE_COLUMNS, STORED_MOVEMENT_COLUMNS, TABLES
 from mrp_app.importing.importer import ImportResult
 
 SCHEMA = """
@@ -48,7 +51,9 @@ CREATE TABLE IF NOT EXISTS movements (
     warehouse TEXT NOT NULL,
     quantity REAL NOT NULL,
     movement_type TEXT NOT NULL,
-    reference TEXT
+    reference TEXT,
+    po_number TEXT, supplier TEXT, lot TEXT, production_date TEXT, expiry_date TEXT,
+    cost_center TEXT, department TEXT, work_order TEXT, sales_order TEXT, customer TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_movements_item_wh_date ON movements(item_code, warehouse, date);
 CREATE TABLE IF NOT EXISTS on_hand (
@@ -62,9 +67,16 @@ CREATE TABLE IF NOT EXISTS wms_stock (
 );
 CREATE TABLE IF NOT EXISTS open_orders (
     item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
-    due_date TEXT, reference TEXT
+    due_date TEXT, reference TEXT, supplier TEXT, order_date TEXT
 );
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    po_number TEXT NOT NULL, item_code TEXT NOT NULL, order_date TEXT NOT NULL,
+    supplier TEXT, warehouse TEXT, quantity REAL, due_date TEXT, receipt_date TEXT, received_qty REAL
+);
+CREATE INDEX IF NOT EXISTS ix_po_lines ON purchase_orders(po_number, item_code);
 """
+
+NUMERIC = {"quantity", "unit_cost", "lead_time_days", "moq", "order_multiple", "service_level", "received_qty"}
 
 
 class AlreadyImported(Exception):
@@ -85,6 +97,18 @@ class Store:
             self.conn.execute("PRAGMA journal_mode=WAL")  # crash-safe, readers don't block
             self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        self._upgrade()
+
+    def _upgrade(self) -> None:
+        """Add columns that newer versions store to a database made by an older one."""
+        for table, spec in TABLES.items():
+            wanted = STORED_MOVEMENT_COLUMNS if table == "movements" else spec.columns
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col in wanted:
+                if col not in have:
+                    kind = "REAL" if col in NUMERIC else "TEXT"
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        self.conn.commit()
 
     def close(self) -> None:
         with self.lock:
@@ -140,7 +164,7 @@ class Store:
         )
         batch_id = cur.lastrowid
         df = result.data.copy()
-        for col in ("date", "snapshot_date", "due_date"):
+        for col in DATE_COLUMNS:
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col]).dt.strftime("%Y-%m-%d")
 
@@ -159,6 +183,11 @@ class Store:
                 else f"INSERT OR IGNORE INTO items ({','.join(cols)}) VALUES ({placeholders})"
             )
             cur.executemany(sql, df[cols].astype(object).where(df[cols].notna(), None).values.tolist())
+        elif result.table == "purchase_orders":
+            cols = [c for c in TABLES["purchase_orders"].columns if c in df.columns]
+            keys = df[["po_number", "item_code"]].drop_duplicates().values.tolist()
+            cur.executemany("DELETE FROM purchase_orders WHERE po_number=? AND item_code=?", keys)
+            df[cols].to_sql("purchase_orders", self.conn, if_exists="append", index=False)
         else:  # on_hand / open_orders / wms_stock are snapshots
             cur.execute(f"DELETE FROM {result.table}")
             if result.table == "on_hand":
@@ -179,7 +208,7 @@ class Store:
     def _load(self, table: str) -> pd.DataFrame:
         cols = ",".join(STORED_MOVEMENT_COLUMNS if table == "movements" else TABLES[table].columns)
         df = pd.read_sql_query(f"SELECT {cols} FROM {table}", self.conn)
-        for col in ("date", "snapshot_date", "due_date"):
+        for col in DATE_COLUMNS:
             if col in df.columns:
                 df[col] = pd.to_datetime(df[col])
         return df

@@ -33,6 +33,9 @@ def w(name, header, rows):
 w("items.csv", ["Item No", "Description", "UoM", "Category", "Unit Cost", "Lead Time Days", "MOQ", "Order Multiple"],
   [i[:8] for i in ITEMS])
 
+SUPPLIERS = {"RM": "Delta Steel Co.", "PK": "Nile Pack", "SP": "Euro Parts GmbH"}
+po_rng = random.Random(7)  # separate stream so movement quantities stay the same
+po_lines, po_no = [], 7001
 moves, doc = [], 1
 d = START
 while d <= END:
@@ -51,11 +54,19 @@ while d <= END:
             moves.append([d.strftime("%d/%m/%Y"), code, "ALX", 30, "Transfer In", f"T{doc:06}"])
             doc += 1
     if d.day == 1:
-        for code, *_r in ITEMS:
-            moves.append([d.strftime("%d/%m/%Y"), code, "CAI", 400, "Purchase", f"P{doc:06}"])
+        for code, _desc, _uom, _cat, _cost, lead, *_r in ITEMS:
+            po = f"PO-{po_no}"
+            po_no += 1
+            # Euro Parts runs late; the others are close to the item master lead time.
+            actual = lead + (po_rng.randint(3, 12) if code.startswith("SP") else po_rng.randint(-2, 3))
+            ordered = d - timedelta(days=actual)
+            po_lines.append([po, SUPPLIERS[code[:2]], ordered.strftime("%d/%m/%Y"), code, 400, 400,
+                             (ordered + timedelta(days=lead)).strftime("%d/%m/%Y"), "CAI"])
+            moves.append([d.strftime("%d/%m/%Y"), code, "CAI", 400, "Purchase", f"P{doc:06}", po])
             doc += 1
     d += timedelta(days=1)
-w("movements.csv", ["Posting Date", "Item No", "Location", "Quantity", "Entry Type", "Document No"], moves)
+moves = [m if len(m) == 7 else m + [""] for m in moves]
+w("movements.csv", ["Posting Date", "Item No", "Location", "Quantity", "Entry Type", "Document No", "PO No"], moves)
 
 w("on_hand.csv", ["Item No", "Location", "Inventory", "As Of"], [
     ["RM-1001", "CAI", 90, "30/11/2026"], ["RM-1001", "ALX", 40, "30/11/2026"],
@@ -86,7 +97,13 @@ w("wms_stock.csv", ["SKU", "Site", "Bin", "Lot", "UoM", "Qty On Hand", "Snapshot
     ["SP-3003", "WH-ALEX", "E-04-01", "", "SET", 4, "30/11/2026"],        # not in ERP at ALX
     ["RM-9999", "WH-CAIRO", "Z-99-99", "", "PCS", 12, "30/11/2026"],      # unknown item
 ])
-w("open_orders.csv", ["Item No", "Location", "Outstanding Qty", "Expected Receipt Date", "PO No"], [
-    ["RM-1001", "CAI", 100, "15/12/2026", "PO-7781"],
+w("open_orders.csv", ["Item No", "Location", "Outstanding Qty", "Expected Receipt Date", "PO No", "Vendor"], [
+    ["RM-1001", "CAI", 100, "15/12/2026", "PO-7781", "Delta Steel Co."],
 ])
+# PO lines (Odoo-style purchase line export): no receipt date, so receipts are matched
+# from the movement log by PO number. Plus one open PO that is already late.
+po_lines.append(["PO-7781", "Delta Steel Co.", "20/11/2026", "RM-1001", 100, 0, "15/12/2026", "CAI"])
+po_lines.append(["PO-7702", "Euro Parts GmbH", "01/10/2026", "SP-3001", 50, 0, "31/10/2026", "CAI"])
+w("purchase_orders.csv", ["Order Reference", "Vendor", "Order Date", "Product", "Quantity", "Received Qty",
+                          "Expected Arrival", "Warehouse"], po_lines)
 print("written to", OUT)

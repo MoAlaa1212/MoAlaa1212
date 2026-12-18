@@ -271,6 +271,10 @@ class BarChart(QChartView):
             axis.setLinePenColor(QColor(BORDER))
             axis.setGridLineColor(QColor(BORDER))
         x.setGridLineVisible(False)
+        if len(labels) > 8:  # many months: smaller, slanted labels so none are cut to "..."
+            f = x.labelsFont()
+            f.setPointSizeF(7)
+            x.setLabelsFont(f)
         chart.addAxis(x, Qt.AlignBottom)
         chart.addAxis(y, Qt.AlignLeft)
         series.attachAxis(x)

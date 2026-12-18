@@ -44,6 +44,11 @@ STATUS_COLORS = {
     "OVERSTOCK": "#56CCF2",
     "DEAD": "#EB5757",
     "OK": "#6FCF97",
+    # purchase order lines
+    "LATE": "#EB5757",
+    "PARTIAL": GOLD,
+    "RECEIVED": "#6FCF97",
+    "OPEN": "#56CCF2",
 }
 
 ROW_ALERT = "#231314"  # faint red tint on black for REORDER rows

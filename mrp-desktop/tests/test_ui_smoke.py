@@ -18,7 +18,7 @@ from mrp_app.ui.main_window import NAV, MainWindow  # noqa: E402
 def window(profile, sample_dir):
     app = QApplication.instance() or QApplication([])
     store = Store()
-    for table in ("items", "movements", "on_hand", "open_orders", "wms_stock"):
+    for table in ("items", "movements", "on_hand", "open_orders", "wms_stock", "purchase_orders"):
         store.save(import_file(sample_dir / f"{table}.csv", table, profile))
     win = MainWindow(store, profile, background=False)
     yield win
@@ -33,6 +33,7 @@ def test_every_page_renders(window):
     assert window.pages["replenishment"].rec.model.rowCount() > 0
     assert window.pages["wms"].table_.model.rowCount() > 0
     assert window.pages["forecast"].fc.model.rowCount() > 0
+    assert window.pages["suppliers"].suppliers.model.rowCount() == 3
 
 
 def test_forecast_settings_toggle(window):

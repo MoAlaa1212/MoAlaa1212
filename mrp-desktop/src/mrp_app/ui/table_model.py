@@ -24,9 +24,11 @@ HEADER_OVERRIDES = {
     "wms_locations": "WMS bins", "difference_pct": "Difference %",
     "trend_pct_month": "Trend / month", "forecast_accuracy": "Forecast accuracy",
     "forecast_next_month": "Forecast next month", "forecast_next_3_months": "Forecast 3 months",
+    "on_time_pct": "On time", "p90_lead_days": "P90 lead days", "po_lines": "PO lines",
+    "po_receipts": "PO receipts", "po_number": "PO number",
 }
 PERCENT_COLUMNS = {"difference_pct", "trend_pct_month"}
-SHARE_COLUMNS = {"accuracy", "forecast_accuracy"}
+SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate"}
 BOLD = QFont()
 BOLD.setBold(True)
 

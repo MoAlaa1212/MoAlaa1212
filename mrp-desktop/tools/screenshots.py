@@ -21,7 +21,7 @@ app.setStyle("Fusion")
 app.setStyleSheet(QSS)
 profile = MappingProfile.load(ROOT / "mapping_profiles" / "default.json")
 store = Store()
-for t in ("items", "movements", "on_hand", "open_orders", "wms_stock"):
+for t in ("items", "movements", "on_hand", "open_orders", "wms_stock", "purchase_orders"):
     r = import_file(ROOT / "sample_data" / f"{t}.csv", t, profile)
     r.source = f"sample_data/{t}.csv"
     store.save(r)
