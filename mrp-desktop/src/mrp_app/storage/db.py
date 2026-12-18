@@ -1,0 +1,146 @@
+"""Local SQLite store for imported data.
+
+One .db file per company/workspace, kept next to the user's documents. The ERP stays
+the system of record: this database only holds copies of exports so analyses can run
+over long history without re-importing every time.
+
+Load rules per table:
+  - movements:   appended; a file already imported (same SHA-256) is skipped.
+  - items:       upserted by item_code (newer export wins).
+  - on_hand:     replaced: each import is the current stock snapshot.
+  - open_orders: replaced: each import is the current open PO list.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+
+from mrp_app.domain.schema import TABLES
+from mrp_app.importing.importer import ImportResult
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS import_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    table_name TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    file_hash TEXT NOT NULL,
+    rows_read INTEGER NOT NULL,
+    rows_imported INTEGER NOT NULL,
+    imported_at TEXT NOT NULL,
+    UNIQUE (table_name, file_hash)
+);
+CREATE TABLE IF NOT EXISTS items (
+    item_code TEXT PRIMARY KEY,
+    description TEXT, uom TEXT, category TEXT,
+    unit_cost REAL, lead_time_days REAL, moq REAL, order_multiple REAL, service_level REAL
+);
+CREATE TABLE IF NOT EXISTS movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER REFERENCES import_batches(id),
+    date TEXT NOT NULL,
+    item_code TEXT NOT NULL,
+    warehouse TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    movement_type TEXT NOT NULL,
+    reference TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_movements_item_wh_date ON movements(item_code, warehouse, date);
+CREATE TABLE IF NOT EXISTS on_hand (
+    item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
+    snapshot_date TEXT,
+    PRIMARY KEY (item_code, warehouse)
+);
+CREATE TABLE IF NOT EXISTS open_orders (
+    item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
+    due_date TEXT, reference TEXT
+);
+"""
+
+
+class AlreadyImported(Exception):
+    pass
+
+
+class Store:
+    def __init__(self, path: str | Path = ":memory:"):
+        self.path = str(path)
+        self.conn = sqlite3.connect(self.path)
+        self.conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def save(self, result: ImportResult) -> int:
+        """Persist an import. Returns the batch id."""
+        cur = self.conn.cursor()
+        exists = cur.execute(
+            "SELECT id FROM import_batches WHERE table_name=? AND file_hash=?",
+            (result.table, result.file_hash),
+        ).fetchone()
+        if exists and result.table == "movements":
+            raise AlreadyImported(f"{Path(result.source).name} was already imported.")
+
+        cur.execute(
+            "INSERT OR REPLACE INTO import_batches "
+            "(table_name, source_file, file_hash, rows_read, rows_imported, imported_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                result.table,
+                result.source,
+                result.file_hash,
+                result.rows_read,
+                result.rows_imported,
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        batch_id = cur.lastrowid
+        df = result.data.copy()
+        for col in ("date", "snapshot_date", "due_date"):
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col]).dt.strftime("%Y-%m-%d")
+
+        if result.table == "movements":
+            df["batch_id"] = batch_id
+            df.to_sql("movements", self.conn, if_exists="append", index=False)
+        elif result.table == "items":
+            cols = [c for c in TABLES["items"].columns if c in df.columns]
+            placeholders = ",".join("?" * len(cols))
+            updates = ",".join(f"{c}=excluded.{c}" for c in cols if c != "item_code")
+            sql = (
+                f"INSERT INTO items ({','.join(cols)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(item_code) DO UPDATE SET {updates}"
+                if updates
+                else f"INSERT OR IGNORE INTO items ({','.join(cols)}) VALUES ({placeholders})"
+            )
+            cur.executemany(sql, df[cols].astype(object).where(df[cols].notna(), None).values.tolist())
+        else:  # on_hand / open_orders are snapshots
+            cur.execute(f"DELETE FROM {result.table}")
+            if result.table == "on_hand":
+                df = df.groupby(["item_code", "warehouse"], as_index=False).agg(
+                    {c: ("sum" if c == "quantity" else "max") for c in df.columns
+                     if c not in ("item_code", "warehouse")}
+                )
+            df.to_sql(result.table, self.conn, if_exists="append", index=False)
+        self.conn.commit()
+        return batch_id
+
+    def load(self, table: str) -> pd.DataFrame:
+        if table not in TABLES:
+            raise ValueError(table)
+        cols = ",".join(TABLES[table].columns)
+        df = pd.read_sql_query(f"SELECT {cols} FROM {table}", self.conn)
+        for col in ("date", "snapshot_date", "due_date"):
+            if col in df.columns:
+                df[col] = pd.to_datetime(df[col])
+        return df
+
+    def batches(self) -> pd.DataFrame:
+        return pd.read_sql_query(
+            "SELECT id, table_name, source_file, rows_read, rows_imported, imported_at "
+            "FROM import_batches ORDER BY id DESC",
+            self.conn,
+        )

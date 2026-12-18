@@ -1,0 +1,100 @@
+# Architecture
+
+## Goal
+
+A Windows desktop tool that sits **next to** the ERP, not in place of it. The ERP stays
+the system of record. This app reads its exports, works out how fast each item is
+consumed per warehouse and across the company, and says what to reorder, what to move
+between warehouses, and what is sitting idle. It never writes back to the ERP.
+
+## Stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Language | Python 3.12 | Strong data tooling; analysts can read and adjust the formulas |
+| Data engine | pandas | Handles messy ERP CSV/Excel exports and group-by maths well |
+| Desktop UI | PySide6 (Qt 6, LGPL) | Native-looking Windows UI with fast tables for 100k+ rows |
+| Local store | SQLite (one `.db` file per workspace) | No server to install; copy the file to back it up |
+| Excel | openpyxl | Read `.xlsx` exports, write `.xlsx` reports |
+| Packaging | PyInstaller | Ships as a folder with `MRP Analyzer.exe`; no Python install needed on the PC |
+| CI | GitHub Actions on `windows-latest` | Runs tests and builds the `.exe` on every change |
+
+Alternative considered: C# / .NET with WPF. It gives a smaller native binary, but the
+analysis layer (consumption statistics, reorder maths, flexible imports) is quicker to
+build and change in pandas. The layers below are kept UI-free, so the UI could be
+swapped later without touching the engine.
+
+## Layers
+
+```
+src/mrp_app/
+  domain/schema.py        canonical tables + movement types (the contract)
+  importing/mapping.py    mapping profiles: ERP column names -> canonical columns
+  importing/importer.py   read CSV/Excel, clean, validate, report bad rows
+  storage/db.py           SQLite workspace: load rules per table, import history
+  analysis/consumption.py demand per warehouse and company-wide
+  analysis/reorder.py     safety stock, reorder point, order qty, status, ABC, transfers
+  ui/                     PySide6 window; only calls the layers above
+```
+
+Analysis functions take and return DataFrames and have no UI or database dependency,
+so they are unit-tested directly.
+
+## Data model (canonical)
+
+| Table | Key columns | Load rule |
+|---|---|---|
+| `movements` | date, item_code, warehouse, quantity, movement_type, reference | Appended. A file already imported (same SHA-256) is refused, so nothing double-counts |
+| `on_hand` | item_code, warehouse, quantity, snapshot_date | Replaced on each import (current snapshot) |
+| `items` | item_code, description, uom, category, unit_cost, lead_time_days, moq, order_multiple, service_level | Upserted by item_code |
+| `open_orders` | item_code, warehouse, quantity, due_date, reference | Replaced on each import |
+| `import_batches` | file, hash, rows read / imported, time | Audit trail of every import |
+
+Movement types: `issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
+
+## Import approach
+
+Each ERP report layout gets a **mapping profile** (JSON, see
+`mapping_profiles/default.json`) that names:
+
+- which export column holds each canonical field (matched case-insensitively),
+- how the ERP's movement codes map to the movement types above,
+- date format / day-first, decimal and thousands separators, Excel sheet,
+- `signed_quantities` for ERPs that export issues as negative numbers without a type.
+
+CSV encoding and delimiter are detected automatically (UTF-8, Arabic Windows-1256,
+Western Windows-1252; comma, semicolon or tab). Rows that can't be parsed are dropped
+and counted in the import report instead of failing the whole file. Unknown movement
+codes are listed so they can be added to the profile.
+
+## Calculations
+
+**Consumption**
+- Per warehouse: issues + transfers out − returns (a transfer out is demand that
+  warehouse had to supply).
+- Company-wide: issues − returns (internal transfers cancel out).
+- Average daily demand = total over the period ÷ calendar days in the period.
+- Variability: weekly buckets including zero weeks, scaled to a daily standard deviation.
+
+**Reorder** (per warehouse or company-wide)
+- Safety stock = z(service level) × σ_daily × √lead time
+- Reorder point = avg daily × lead time + safety stock
+- Available = on hand + open purchase orders
+- If available ≤ reorder point: order up to reorder point + one review period of
+  demand, raised to MOQ and rounded up to the order multiple.
+- Status: `REORDER`, `WATCH` (within one review period of the reorder point),
+  `OVERSTOCK` (cover above the threshold), `DEAD` (stock, no demand), `OK`.
+- ABC by consumption value (qty × unit cost): A = first 80 %, B = next 15 %, C = rest.
+- Transfer candidates: an item at `REORDER` in one warehouse while another holds it
+  as `OVERSTOCK` or `DEAD`.
+
+Item-level lead time, service level, MOQ and order multiple come from the item master;
+the Settings tab holds the defaults for items that don't have them.
+
+## Next steps (not in this scaffold)
+
+- Mapping-profile editor in the UI (preview the file, pick columns from dropdowns).
+- Date-range and category filters; charts of monthly consumption per item.
+- Forecasting beyond moving averages (seasonality, trend) for A items.
+- BOM explosion for manufactured items (true MRP: finished-goods demand → components).
+- Signed installer (MSIX or Inno Setup) and auto-update.

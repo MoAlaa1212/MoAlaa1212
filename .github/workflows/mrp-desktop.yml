@@ -1,0 +1,32 @@
+name: MRP desktop app
+
+on:
+  push:
+    paths: ["mrp-desktop/**", ".github/workflows/mrp-desktop.yml"]
+  pull_request:
+    paths: ["mrp-desktop/**", ".github/workflows/mrp-desktop.yml"]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: mrp-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+      - name: Build Windows app
+        run: python packaging/build_exe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mrp-analyzer-windows
+          path: mrp-desktop/dist/MRP Analyzer

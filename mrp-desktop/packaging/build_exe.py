@@ -1,0 +1,27 @@
+"""Build the Windows app folder with PyInstaller.
+
+Run on Windows from the mrp-desktop folder:
+    python packaging/build_exe.py
+Output: dist/MRP Analyzer/MRP Analyzer.exe (zip the folder to distribute).
+"""
+
+import os
+from pathlib import Path
+
+import PyInstaller.__main__
+
+ROOT = Path(__file__).resolve().parents[1]
+sep = os.pathsep  # ";" on Windows, ":" elsewhere
+
+PyInstaller.__main__.run([
+    str(ROOT / "src" / "mrp_app" / "__main__.py"),
+    "--name", "MRP Analyzer",
+    "--windowed",
+    "--noconfirm",
+    "--paths", str(ROOT / "src"),
+    "--add-data", f"{ROOT / 'mapping_profiles'}{sep}mapping_profiles",
+    "--add-data", f"{ROOT / 'sample_data'}{sep}sample_data",
+    "--distpath", str(ROOT / "dist"),
+    "--workpath", str(ROOT / "build"),
+    "--specpath", str(ROOT / "build"),
+])

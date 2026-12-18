@@ -3,6 +3,7 @@ name: Build ISO
 on:
   push:
     branches: ["**"]
+    paths-ignore: ["mrp-desktop/**", ".github/workflows/mrp-desktop.yml"]
   workflow_dispatch:
 
 jobs:
