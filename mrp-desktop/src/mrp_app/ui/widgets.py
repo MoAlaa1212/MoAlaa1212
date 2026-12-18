@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrp_app.ui.style import ACCENT
+from mrp_app.ui.style import ACCENT, BORDER, GOLD, IVORY, MUTED
 from mrp_app.ui.table_model import DataFrameModel, header_label
 
 
@@ -37,6 +37,9 @@ def page_header(title: str, subtitle: str) -> QWidget:
     lay = QVBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 6)
     lay.setSpacing(2)
+    eyebrow = QLabel("RETHINKING  ·  MRP ANALYZER")
+    eyebrow.setObjectName("PageEyebrow")
+    lay.addWidget(eyebrow)
     t = QLabel(title)
     t.setObjectName("PageTitle")
     s = QLabel(subtitle)
@@ -66,8 +69,8 @@ class KpiCard(Card):
 
     def __init__(self, title: str, accent: str = ACCENT, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"#Card {{ border-left: 4px solid {accent}; }}")
-        self.title = QLabel(title)
+        self.setStyleSheet(f"#Card {{ border-left: 3px solid {accent}; }}")
+        self.title = QLabel(title.upper())
         self.title.setObjectName("CardTitle")
         self.value = QLabel("–")
         self.value.setObjectName("CardValue")
@@ -263,7 +266,11 @@ class BarChart(QChartView):
         y.setRange(0, max(list(values) + [1]) * 1.1)
         y.applyNiceNumbers()
         y.setLabelFormat("%.0f")
-        y.setGridLineColor(QColor("#eeeeee"))
+        for axis in (x, y):
+            axis.setLabelsColor(QColor(MUTED))
+            axis.setLinePenColor(QColor(BORDER))
+            axis.setGridLineColor(QColor(BORDER))
+        x.setGridLineVisible(False)
         chart.addAxis(x, Qt.AlignBottom)
         chart.addAxis(y, Qt.AlignLeft)
         series.attachAxis(x)

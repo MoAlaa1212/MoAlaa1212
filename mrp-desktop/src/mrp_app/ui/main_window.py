@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
@@ -78,6 +78,10 @@ def log_error(context: str) -> None:
         pass
 
 
+def asset(name: str) -> Path:
+    return Path(__file__).resolve().parent / "assets" / name
+
+
 def bundled_path(*parts: str) -> Path:
     """Resolve files shipped next to the code, also inside a PyInstaller bundle."""
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
@@ -91,25 +95,46 @@ class MainWindow(QMainWindow):
         self.profile = profile
         self.settings = settings or Settings()
         self.analysis: Analysis | None = None
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowTitle(f"ReThinking {APP_NAME}")
         self.resize(1440, 900)
 
-        # Sidebar
+        self.setWindowIcon(QIcon(str(asset("emblem.png"))))
+
+        # Sidebar: ReThinking emblem and name, then navigation
         side = QWidget()
+        side.setObjectName("SidePanel")
+        side.setFixedWidth(232)
         side_lay = QVBoxLayout(side)
-        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setContentsMargins(0, 18, 0, 0)
         side_lay.setSpacing(0)
-        title = QLabel(APP_NAME)
-        title.setObjectName("AppTitle")
-        side_lay.addWidget(title)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(18, 0, 12, 14)
+        brand.setSpacing(10)
+        emblem = QLabel()
+        emblem.setPixmap(QPixmap(str(asset("emblem.png"))).scaled(46, 46, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        brand.addWidget(emblem)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        bname = QLabel("ReThinking")
+        bname.setObjectName("BrandName")
+        btag = QLabel("MRP ANALYZER")
+        btag.setObjectName("BrandTag")
+        names.addWidget(bname)
+        names.addWidget(btag)
+        brand.addLayout(names)
+        brand.addStretch()
+        side_lay.addLayout(brand)
         self.nav = QListWidget()
         self.nav.setObjectName("Sidebar")
-        self.nav.setFixedWidth(210)
         for key, label, icon in NAV:
-            it = QListWidgetItem(f"{icon}   {label}")
+            it = QListWidgetItem(label)
             it.setData(Qt.UserRole, key)
             self.nav.addItem(it)
-        side_lay.addWidget(self.nav)
+        side_lay.addWidget(self.nav, 1)
+        footer = QLabel(f"v{__version__}  ·  reads ERP exports, never writes")
+        footer.setObjectName("SideFooter")
+        footer.setWordWrap(True)
+        side_lay.addWidget(footer)
 
         # Pages
         self.pages: dict[str, P.Page] = {
@@ -140,7 +165,11 @@ class MainWindow(QMainWindow):
         content = QWidget()
         content.setObjectName("Content")
         cl = QVBoxLayout(content)
-        cl.setContentsMargins(0, 10, 0, 0)
+        cl.setContentsMargins(0, 0, 0, 0)
+        rule = QWidget()
+        rule.setObjectName("GoldRule")
+        cl.addWidget(rule)
+        cl.addSpacing(12)
         top = QHBoxLayout()
         top.setContentsMargins(28, 0, 28, 0)
         top.addStretch()
@@ -153,6 +182,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
 
         root = QWidget()
+        root.setObjectName("Content")
         rl = QHBoxLayout(root)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
@@ -331,6 +361,15 @@ class MainWindow(QMainWindow):
 def run(argv: list[str]) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
+    app.setWindowIcon(QIcon(str(asset("emblem.png"))))
+    if sys.platform == "win32":
+        # Own taskbar identity, so Windows shows the ReThinking icon, not Python's.
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ReThinking.MRPAnalyzer")
+        except (AttributeError, OSError):
+            pass
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     def excepthook(exc_type, exc, tb):

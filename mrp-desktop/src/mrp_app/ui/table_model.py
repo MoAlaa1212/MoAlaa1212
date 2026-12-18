@@ -8,23 +8,16 @@ import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QFont
 
-from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, ROW_ALERT, STATUS_COLORS
 
-STATUS_COLORS = {
-    "REORDER": "#c50f1f",
-    "WATCH": "#986f0b",
-    "OVERSTOCK": "#0f6cbd",
-    "DEAD": "#a4262c",
-    "OK": "#107c10",
-}
 BADGE_COLUMNS = {
     "status": STATUS_COLORS,
     "reorder_status": STATUS_COLORS,
     "movement_class": CLASS_COLORS,
     "gap_type": GAP_COLORS,
-    "abc": {"A": "#0f6cbd", "B": "#5c2e91", "C": "#616161"},
+    "abc": {"A": GOLD, "B": "#B39DDB", "C": MUTED},
 }
-ROW_TINT = {"REORDER": QColor("#fdf3f4")}
+ROW_TINT = {"REORDER": QColor(ROW_ALERT)}
 HEADER_OVERRIDES = {
     "abc": "ABC", "xyz": "XYZ", "uom": "UoM", "moq": "MOQ", "erp_qty": "ERP qty",
     "wms_qty": "WMS qty", "wms_gap_lines": "WMS gaps", "wms_gap_qty": "WMS gap qty",

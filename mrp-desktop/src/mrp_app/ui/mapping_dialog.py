@@ -137,7 +137,7 @@ class MappingDialog(QDialog):
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
         self.error = QLabel()
-        self.error.setStyleSheet("color: #c50f1f;")
+        self.error.setStyleSheet("color: #EB5757;")
         lay.addWidget(self.error)
 
     def _accept(self) -> None:

@@ -1,10 +1,14 @@
-# MRP Analyzer: inventory and reorder analysis next to your ERP
+# ReThinking MRP Analyzer: inventory and reorder analysis next to your ERP
 
 A Windows desktop app that reads exports from your ERP (CSV or Excel), works out how
 much of each item is consumed per warehouse and across the whole company, and
 recommends what to reorder, what to move between warehouses, and what stock is idle.
 
 It does **not** replace the ERP and never writes to it. You export, it analyses.
+
+The look follows the ReThinking brand guide (`branding/brand-guide.webp`): champagne
+gold `#E1AB46` on Midnight `#09090A`, Charcoal cards, Warm ivory text, Arial, and the
+gold emblem in the sidebar, window and `.exe` icon.
 
 ![Dashboard](docs/screens/dashboard.png)
 

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from mrp_app.analysis.engine import MOVEMENT_CLASSES, Analysis, Settings
 from mrp_app.analysis.reconcile import GAP_ORDER
-from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, STATUS_COLORS
 from mrp_app.ui.widgets import BarChart, Card, DataTable, KpiCard, money, page_header, section_title
 
 LEVELS = {"Per warehouse": "warehouse", "Company-wide": "company"}
@@ -84,14 +84,14 @@ class DashboardPage(Page):
         grid = QGridLayout()
         grid.setSpacing(12)
         self.cards = {
-            "value": KpiCard("Stock value", "#0f6cbd"),
-            "reorder": KpiCard("Lines to reorder", "#c50f1f"),
-            "transfer": KpiCard("Transfer before buying", "#0f6cbd"),
-            "fast": KpiCard("Fast-moving stock", CLASS_COLORS["FAST"]),
-            "slow": KpiCard("Slow-moving stock", CLASS_COLORS["SLOW"]),
-            "idle": KpiCard("Non-moving + dead stock", CLASS_COLORS["DEAD"]),
-            "gaps": KpiCard("WMS vs ERP gaps", "#8764b8"),
-            "match": KpiCard("WMS match rate", "#107c10"),
+            "value": KpiCard("STOCK VALUE", GOLD),
+            "reorder": KpiCard("LINES TO REORDER", STATUS_COLORS["REORDER"]),
+            "transfer": KpiCard("TRANSFER BEFORE BUYING", "#56CCF2"),
+            "fast": KpiCard("FAST-MOVING STOCK", CLASS_COLORS["FAST"]),
+            "slow": KpiCard("SLOW-MOVING STOCK", CLASS_COLORS["SLOW"]),
+            "idle": KpiCard("NON-MOVING + DEAD STOCK", CLASS_COLORS["DEAD"]),
+            "gaps": KpiCard("WMS VS ERP GAPS", GAP_COLORS["MISSING_IN_ERP"]),
+            "match": KpiCard("WMS MATCH RATE", GAP_COLORS["MATCH"]),
         }
         targets = {
             "value": ("items", {}),
@@ -284,7 +284,7 @@ class Item360Page(Page):
                                 f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
         self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"reorder point {p['reorder_point']:,.0f}")
         self.cards["class"].set(p["movement_class"], f"ABC {p['abc']} · XYZ {p['xyz'] or '–'}")
-        self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(p['movement_class'], '#000')}")
+        self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(p['movement_class'], GOLD)}")
         self.cards["reorder"].set(p["reorder_status"] or "–", f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
         self.cards["wms"].set(f"{p['wms_gap_lines']} gap(s)" if p["wms_gap_lines"] else "Matched",
                               f"net difference {p['wms_gap_qty']:+,.0f}" if p["wms_gap_lines"] else "")
