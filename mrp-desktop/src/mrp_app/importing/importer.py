@@ -172,6 +172,10 @@ def import_file(path: str | Path, table: str, profile: MappingProfile) -> Import
         errors.append(f"{int(bad.sum())} rows dropped: empty or unparseable required values.")
         df = df[~bad].copy()
 
+    if "warehouse" in df.columns and profile.warehouse_aliases:
+        aliases = {str(k).strip().upper(): v for k, v in profile.warehouse_aliases.items()}
+        df["warehouse"] = df["warehouse"].map(lambda w: aliases.get(str(w).upper(), w))
+
     if table == "movements":
         df = _normalise_movements(df, mapping, errors)
 

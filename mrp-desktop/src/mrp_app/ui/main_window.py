@@ -1,4 +1,4 @@
-"""Main window: import ERP exports, view consumption, view reorder recommendations."""
+"""Main window: sidebar navigation, global item search, pages linked through Item 360."""
 
 from __future__ import annotations
 
@@ -6,42 +6,46 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import QSortFilterProxyModel, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
-    QDoubleSpinBox,
+    QCompleter,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
-    QPushButton,
-    QSplitter,
-    QTableView,
-    QTabWidget,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from mrp_app import __version__
-from mrp_app.analysis.consumption import consumption_summary, monthly_consumption
-from mrp_app.analysis.reorder import ReorderParams, recommendations, transfer_candidates
+from mrp_app.analysis.engine import Analysis, Settings
 from mrp_app.importing.importer import ImportError_, import_file
 from mrp_app.importing.mapping import MappingProfile
 from mrp_app.storage.db import AlreadyImported, Store
-from mrp_app.ui.table_model import DataFrameModel
+from mrp_app.ui import pages as P
+from mrp_app.ui.style import QSS
 
 APP_NAME = "MRP Analyzer"
-TABLE_LABELS = {
-    "movements": "Stock movements (item ledger)",
-    "on_hand": "Stock on hand (snapshot)",
-    "items": "Item master",
-    "open_orders": "Open purchase orders",
-}
-LEVELS = {"Per warehouse": "warehouse", "Company-wide": "company"}
+TABLES = ("movements", "on_hand", "items", "open_orders", "wms_stock")
+
+NAV = [
+    ("dashboard", "Dashboard", "\U0001F4CA"),
+    ("items", "Items", "\U0001F4E6"),
+    ("item360", "Item 360", "\U0001F50D"),
+    ("replenishment", "Replenishment", "\U0001F6D2"),
+    ("health", "Stock health", "\U0001F321"),
+    ("consumption", "Consumption", "\U0001F4C8"),
+    ("wms", "WMS vs ERP", "\U0001F504"),
+    ("data", "Data", "\U0001F4E5"),
+    ("settings", "Settings", "\u2699"),
+]
 
 
 def default_workspace() -> Path:
@@ -56,161 +60,141 @@ def bundled_path(*parts: str) -> Path:
     return root.joinpath(*parts)
 
 
-def make_table() -> tuple[QTableView, DataFrameModel]:
-    model = DataFrameModel()
-    proxy = QSortFilterProxyModel()
-    proxy.setSourceModel(model)
-    proxy.setSortRole(Qt.UserRole)
-    view = QTableView()
-    view.setModel(proxy)
-    view.setSortingEnabled(True)
-    view.sortByColumn(-1, Qt.AscendingOrder)  # keep the engine's priority order until clicked
-    view.setAlternatingRowColors(True)
-    view.horizontalHeader().setStretchLastSection(True)
-    return view, model
-
-
 class MainWindow(QMainWindow):
-    def __init__(self, store: Store, profile: MappingProfile):
+    def __init__(self, store: Store, profile: MappingProfile, settings: Settings | None = None):
         super().__init__()
         self.store = store
         self.profile = profile
-        self.params = ReorderParams()
+        self.settings = settings or Settings()
+        self.analysis: Analysis | None = None
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1280, 800)
+        self.resize(1440, 900)
 
-        self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_data_tab(), "Data")
-        self.tabs.addTab(self._build_consumption_tab(), "Consumption")
-        self.tabs.addTab(self._build_reorder_tab(), "Recommendations")
-        self.tabs.addTab(self._build_settings_tab(), "Settings")
-        self.setCentralWidget(self.tabs)
+        # Sidebar
+        side = QWidget()
+        side_lay = QVBoxLayout(side)
+        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setSpacing(0)
+        title = QLabel(APP_NAME)
+        title.setObjectName("AppTitle")
+        side_lay.addWidget(title)
+        self.nav = QListWidget()
+        self.nav.setObjectName("Sidebar")
+        self.nav.setFixedWidth(210)
+        for key, label, icon in NAV:
+            it = QListWidgetItem(f"{icon}   {label}")
+            it.setData(Qt.UserRole, key)
+            self.nav.addItem(it)
+        side_lay.addWidget(self.nav)
+
+        # Pages
+        self.pages: dict[str, P.Page] = {
+            "dashboard": P.DashboardPage(),
+            "items": P.ItemsPage(),
+            "item360": P.Item360Page(),
+            "replenishment": P.ReplenishmentPage(),
+            "health": P.HealthPage(),
+            "consumption": P.ConsumptionPage(),
+            "wms": P.WmsPage(),
+            "data": P.DataPage(),
+            "settings": P.SettingsPage(self.settings),
+        }
+        self.stack = QStackedWidget()
+        for key, _, _ in NAV:
+            page = self.pages[key]
+            page.open_item.connect(self.open_item)
+            page.navigate.connect(self.go)
+            self.stack.addWidget(page)
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+
+        self.pages["data"].import_requested.connect(self.import_dialog)
+        self.pages["data"].profile_requested.connect(self.load_profile)
+        self.pages["settings"].changed.connect(self.recalculate)
+        self.pages["wms"].tolerance_changed.connect(self._set_tolerance)
+
+        # Top bar with global item search
+        content = QWidget()
+        content.setObjectName("Content")
+        cl = QVBoxLayout(content)
+        cl.setContentsMargins(0, 10, 0, 0)
+        top = QHBoxLayout()
+        top.setContentsMargins(28, 0, 28, 0)
+        top.addStretch()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Find item by code or description  (Ctrl+F)")
+        self.search.setMinimumWidth(380)
+        self.search.returnPressed.connect(self._search_submit)
+        top.addWidget(self.search)
+        cl.addLayout(top)
+        cl.addWidget(self.stack, 1)
+
+        root = QWidget()
+        rl = QHBoxLayout(root)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        rl.addWidget(side)
+        rl.addWidget(content, 1)
+        self.setCentralWidget(root)
         self._build_menu()
+        self.nav.setCurrentRow(0)
         self.refresh()
 
-    # ---- layout -----------------------------------------------------------------
+    # ---- menu -------------------------------------------------------------------
     def _build_menu(self) -> None:
-        file_menu = self.menuBar().addMenu("&File")
-        for text, slot in (
-            ("Open workspace…", self.open_workspace),
-            ("Load mapping profile…", self.load_profile),
-            ("Import ERP export…", self.import_dialog),
-            ("Export current view to Excel…", self.export_view),
+        m = self.menuBar().addMenu("&File")
+        for text, slot, key in (
+            ("Open workspace…", self.open_workspace, QKeySequence.Open),
+            ("Load mapping profile…", self.load_profile, None),
+            ("Export this page to Excel…", self.export_view, QKeySequence("Ctrl+E")),
+            ("Quit", self.close, QKeySequence.Quit),
         ):
             act = QAction(text, self)
+            if key:
+                act.setShortcut(key)
             act.triggered.connect(slot)
-            file_menu.addAction(act)
+            m.addAction(act)
+        find = QAction(self)
+        find.setShortcut(QKeySequence.Find)
+        find.triggered.connect(lambda: (self.search.setFocus(), self.search.selectAll()))
+        self.addAction(find)
 
-    def _build_data_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        row = QHBoxLayout()
-        self.import_table = QComboBox()
-        for key, label in TABLE_LABELS.items():
-            self.import_table.addItem(label, key)
-        btn = QPushButton("Import file…")
-        btn.clicked.connect(self.import_dialog)
-        self.profile_label = QLabel()
-        row.addWidget(QLabel("Import as:"))
-        row.addWidget(self.import_table)
-        row.addWidget(btn)
-        row.addStretch()
-        row.addWidget(self.profile_label)
-        lay.addLayout(row)
-        self.counts_label = QLabel()
-        lay.addWidget(self.counts_label)
-        self.batches_view, self.batches_model = make_table()
-        lay.addWidget(self.batches_view)
-        return w
+    # ---- navigation -------------------------------------------------------------
+    def go(self, key: str, filters: dict | None = None) -> None:
+        idx = [k for k, _, _ in NAV].index(key)
+        self.nav.setCurrentRow(idx)
+        self.pages[key].apply_filters(filters or {})
 
-    def _build_consumption_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        row = QHBoxLayout()
-        self.cons_level = QComboBox()
-        self.cons_level.addItems(LEVELS)
-        self.cons_level.currentIndexChanged.connect(self.refresh_consumption)
-        row.addWidget(QLabel("Level:"))
-        row.addWidget(self.cons_level)
-        row.addStretch()
-        lay.addLayout(row)
-        split = QSplitter(Qt.Vertical)
-        self.cons_view, self.cons_model = make_table()
-        self.month_view, self.month_model = make_table()
-        split.addWidget(self.cons_view)
-        split.addWidget(self.month_view)
-        lay.addWidget(split)
-        return w
+    def open_item(self, code: str) -> None:
+        self.go("item360")
+        self.pages["item360"].show_item(code)
 
-    def _build_reorder_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        row = QHBoxLayout()
-        self.rec_level = QComboBox()
-        self.rec_level.addItems(LEVELS)
-        self.rec_level.currentIndexChanged.connect(self.refresh_recommendations)
-        self.rec_status = QComboBox()
-        self.rec_status.addItems(["All", "REORDER", "WATCH", "OVERSTOCK", "DEAD", "OK"])
-        self.rec_status.currentIndexChanged.connect(self.refresh_recommendations)
-        row.addWidget(QLabel("Level:"))
-        row.addWidget(self.rec_level)
-        row.addWidget(QLabel("Status:"))
-        row.addWidget(self.rec_status)
-        row.addStretch()
-        lay.addLayout(row)
-        split = QSplitter(Qt.Vertical)
-        self.rec_view, self.rec_model = make_table()
-        self.transfer_view, self.transfer_model = make_table()
-        box = QWidget()
-        box_lay = QVBoxLayout(box)
-        box_lay.setContentsMargins(0, 0, 0, 0)
-        box_lay.addWidget(QLabel("Transfer before buying (excess in one warehouse, shortage in another):"))
-        box_lay.addWidget(self.transfer_view)
-        split.addWidget(self.rec_view)
-        split.addWidget(box)
-        lay.addWidget(split)
-        return w
+    def _search_submit(self) -> None:
+        text = self.search.text().strip()
+        if not text or self.analysis is None:
+            return
+        code = text.split("  ·  ")[0].strip()
+        p = self.analysis.item_profile
+        exact = p[p["item_code"].str.upper() == code.upper()]
+        if exact.empty:
+            hits = p[p["item_code"].str.contains(text, case=False, regex=False)
+                     | p["description"].fillna("").astype(str).str.contains(text, case=False, regex=False)]
+            if hits.empty:
+                self.statusBar().showMessage(f"No item matches “{text}”", 4000)
+                return
+            exact = hits
+        self.open_item(exact["item_code"].iloc[0])
 
-    def _build_settings_tab(self) -> QWidget:
-        w = QWidget()
-        form = QFormLayout(w)
-        self.param_inputs: dict[str, QDoubleSpinBox] = {}
-        specs = {
-            "default_lead_time_days": ("Default lead time (days)", 0, 365, 1, 0),
-            "default_service_level": ("Default service level", 0.5, 0.999, 0.01, 3),
-            "review_period_days": ("Review period (days)", 0, 90, 1, 0),
-            "overstock_days": ("Overstock above (days of cover)", 1, 3650, 10, 0),
-        }
-        for name, (label, lo, hi, step, decimals) in specs.items():
-            box = QDoubleSpinBox()
-            box.setRange(lo, hi)
-            box.setSingleStep(step)
-            box.setDecimals(decimals)
-            box.setValue(getattr(self.params, name))
-            box.valueChanged.connect(self._params_changed)
-            self.param_inputs[name] = box
-            form.addRow(label, box)
-        form.addRow(QLabel("Item-level lead time, MOQ, order multiple and service level from the "
-                           "item master override these defaults."))
-        return w
-
-    # ---- actions ----------------------------------------------------------------
-    def _params_changed(self) -> None:
-        for name, box in self.param_inputs.items():
-            setattr(self.params, name, box.value())
-        self.refresh_recommendations()
-
-    def import_dialog(self) -> None:
+    # ---- data -------------------------------------------------------------------
+    def import_dialog(self, table: str) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Import ERP export", "", "ERP exports (*.csv *.txt *.xlsx *.xlsm *.xls)"
+            self, "Import export", "", "ERP / WMS exports (*.csv *.txt *.xlsx *.xlsm *.xls)"
         )
-        table = self.import_table.currentData()
         messages = []
         for p in paths:
             try:
                 result = import_file(p, table, self.profile)
                 self.store.save(result)
-                messages.append(f"{Path(p).name}: {result.rows_imported}/{result.rows_read} rows imported")
+                messages.append(f"{Path(p).name}: {result.rows_imported:,} of {result.rows_read:,} rows imported")
                 messages.extend(f"   ⚠ {e}" for e in result.errors)
             except (ImportError_, AlreadyImported) as exc:
                 messages.append(f"{Path(p).name}: {exc}")
@@ -235,61 +219,57 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def export_view(self) -> None:
-        current = self.tabs.currentIndex()
-        frames = {
-            0: {"Imports": self.batches_model.frame()},
-            1: {"Consumption": self.cons_model.frame(), "Monthly": self.month_model.frame()},
-            2: {"Recommendations": self.rec_model.frame(), "Transfers": self.transfer_model.frame()},
-        }.get(current)
+        page = self.stack.currentWidget()
+        frames = page.export_frames() if isinstance(page, P.Page) else {}
         if not frames:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export to Excel", "", "Excel (*.xlsx)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export to Excel", f"{page.title}.xlsx", "Excel (*.xlsx)")
         if path:
             with pd.ExcelWriter(path) as xw:
                 for sheet, df in frames.items():
-                    df.replace([float("inf")], None).to_excel(xw, sheet_name=sheet, index=False)
+                    df.replace([float("inf"), float("-inf")], None).to_excel(xw, sheet_name=sheet[:31], index=False)
+            self.statusBar().showMessage(f"Exported to {path}", 5000)
+
+    def _set_tolerance(self, abs_tol: float, pct_tol: float) -> None:
+        self.settings.reconcile.abs_tolerance = abs_tol
+        self.settings.reconcile.pct_tolerance = pct_tol
+        self.recalculate()
 
     # ---- refresh ----------------------------------------------------------------
     def refresh(self) -> None:
-        self.profile_label.setText(f"Mapping profile: {self.profile.name}")
-        self.batches_model.set_frame(self.store.batches())
-        counts = {t: len(self.store.load(t)) for t in TABLE_LABELS}
-        self.counts_label.setText(
-            " · ".join(f"{TABLE_LABELS[t].split(' (')[0]}: {n:,}" for t, n in counts.items())
-            + f"   —   workspace: {self.store.path}"
+        self.frames = {t: self.store.load(t) for t in TABLES}
+        counts = {t: len(df) for t, df in self.frames.items()}
+        self.pages["data"].set_state(
+            counts, self.store.batches(),
+            f"Workspace: {self.store.path}    ·    Mapping profile: {self.profile.name}",
         )
-        self.refresh_consumption()
-        self.refresh_recommendations()
+        self.recalculate()
 
-    def refresh_consumption(self) -> None:
-        movements = self.store.load("movements")
-        level = LEVELS[self.cons_level.currentText()]
-        self.cons_model.set_frame(consumption_summary(movements, level))
-        self.month_model.set_frame(monthly_consumption(movements, level))
-
-    def refresh_recommendations(self) -> None:
-        movements = self.store.load("movements")
-        level = LEVELS[self.rec_level.currentText()]
-        rec = recommendations(
-            movements,
-            self.store.load("on_hand"),
-            self.store.load("items"),
-            self.store.load("open_orders"),
-            level=level,
-            params=self.params,
+    def recalculate(self) -> None:
+        f = self.frames
+        self.analysis = Analysis(
+            f["movements"], f["on_hand"], f["items"], f["open_orders"], f["wms_stock"], self.settings
         )
-        per_wh = rec if level == "warehouse" else recommendations(
-            movements, self.store.load("on_hand"), self.store.load("items"),
-            self.store.load("open_orders"), level="warehouse", params=self.params,
+        for key, page in self.pages.items():
+            if key != "data":
+                page.update_analysis(self.analysis)
+        p = self.analysis.item_profile
+        names = [f"{c}  ·  {d}" if isinstance(d, str) else c for c, d in zip(p["item_code"], p["description"])]
+        completer = QCompleter(names, self)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        completer.activated.connect(lambda _t: self._search_submit())
+        self.search.setCompleter(completer)
+        self.statusBar().showMessage(
+            f"{len(p):,} items · data up to {self.analysis.as_of:%Y-%m-%d} · workspace {self.store.path}"
         )
-        self.transfer_model.set_frame(transfer_candidates(per_wh))
-        status = self.rec_status.currentText()
-        self.rec_model.set_frame(rec if status == "All" else rec[rec["status"] == status])
 
 
 def run(argv: list[str]) -> int:
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
     profile_path = bundled_path("mapping_profiles", "default.json")
     profile = MappingProfile.load(profile_path) if profile_path.exists() else MappingProfile("built-in")
     window = MainWindow(Store(default_workspace()), profile)

@@ -73,4 +73,14 @@ OPEN_ORDERS = TableSpec(
     optional=("due_date", "reference"),
 )
 
-TABLES: dict[str, TableSpec] = {t.name: t for t in (ITEMS, MOVEMENTS, ON_HAND, OPEN_ORDERS)}
+# Stock as the warehouse management system sees it, for WMS vs ERP reconciliation.
+# Bin/lot level rows are allowed; they are summed to item + warehouse for matching.
+WMS_STOCK = TableSpec(
+    "wms_stock",
+    required=("item_code", "warehouse", "quantity"),
+    optional=("location", "lot", "uom", "snapshot_date"),
+)
+
+TABLES: dict[str, TableSpec] = {
+    t.name: t for t in (ITEMS, MOVEMENTS, ON_HAND, OPEN_ORDERS, WMS_STOCK)
+}

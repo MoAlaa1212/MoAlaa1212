@@ -34,7 +34,10 @@ src/mrp_app/
   storage/db.py           SQLite workspace: load rules per table, import history
   analysis/consumption.py demand per warehouse and company-wide
   analysis/reorder.py     safety stock, reorder point, order qty, status, ABC, transfers
-  ui/                     PySide6 window; only calls the layers above
+  analysis/classification.py  fast / slow / non-moving / dead, XYZ
+  analysis/reconcile.py   WMS vs ERP matching and gap types
+  analysis/engine.py      runs everything once and links results by item (Item 360)
+  ui/                     PySide6 window; pages read from the engine only
 ```
 
 Analysis functions take and return DataFrames and have no UI or database dependency,
@@ -48,6 +51,7 @@ so they are unit-tested directly.
 | `on_hand` | item_code, warehouse, quantity, snapshot_date | Replaced on each import (current snapshot) |
 | `items` | item_code, description, uom, category, unit_cost, lead_time_days, moq, order_multiple, service_level | Upserted by item_code |
 | `open_orders` | item_code, warehouse, quantity, due_date, reference | Replaced on each import |
+| `wms_stock` | item_code, warehouse, quantity, location, lot, uom, snapshot_date | Replaced on each import |
 | `import_batches` | file, hash, rows read / imported, time | Audit trail of every import |
 
 Movement types: `issue`, `receipt`, `transfer_out`, `transfer_in`, `adjustment`, `return`.
@@ -91,10 +95,33 @@ codes are listed so they can be added to the profile.
 Item-level lead time, service level, MOQ and order multiple come from the item master;
 the Settings tab holds the defaults for items that don't have them.
 
+**Movement class** (company-wide per item, first rule that applies)
+- DEAD: stock on hand, no demand for 180+ days (or none in the data)
+- NON-MOVING: stock on hand, no demand for 90+ days
+- FAST: annual turnover (annual demand ÷ stock on hand) ≥ 6
+- SLOW: everything else with demand. NO STOCK: no stock and no demand.
+- XYZ: coefficient of variation of weekly demand, X ≤ 0.5, Y ≤ 1.0, Z above.
+
+**WMS vs ERP reconciliation**
+- Both sides summed to item + warehouse (WMS bins and lots added up), full outer join.
+- Gap types, most important first: NOT_IN_MASTER, MISSING_IN_ERP, MISSING_IN_WMS,
+  UOM_MISMATCH, QTY_DIFF; otherwise MATCH. All issues on a line are listed too.
+- Tolerance: a difference up to N units or P % of the ERP quantity counts as a match.
+- Difference value = (WMS − ERP) × unit cost from the item master.
+
+## Linking
+
+`analysis/engine.py` builds one `Analysis` from the workspace and settings. Every
+page reads from it, and `item_profile` holds one row per item joining master data,
+stock, demand, cover, turnover, lead time, movement class, ABC/XYZ, reorder status and
+WMS gaps. `item_detail(code)` returns all of that item's rows from every module, which
+is what Item 360 shows.
+
 ## Next steps (not in this scaffold)
 
 - Mapping-profile editor in the UI (preview the file, pick columns from dropdowns).
-- Date-range and category filters; charts of monthly consumption per item.
+- Date-range filters and saved views.
+- Bin-level WMS comparison (needs bin-level ERP stock) and lot/expiry checks.
 - Forecasting beyond moving averages (seasonality, trend) for A items.
 - BOM explosion for manufactured items (true MRP: finished-goods demand → components).
 - Signed installer (MSIX or Inno Setup) and auto-update.

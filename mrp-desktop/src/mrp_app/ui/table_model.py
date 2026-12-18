@@ -6,26 +6,49 @@ import math
 
 import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
+
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS
 
 STATUS_COLORS = {
-    "REORDER": QColor("#f8d7da"),
-    "WATCH": QColor("#fff3cd"),
-    "OVERSTOCK": QColor("#d1ecf1"),
-    "DEAD": QColor("#e2e3e5"),
+    "REORDER": "#c50f1f",
+    "WATCH": "#986f0b",
+    "OVERSTOCK": "#0f6cbd",
+    "DEAD": "#a4262c",
+    "OK": "#107c10",
 }
+BADGE_COLUMNS = {
+    "status": STATUS_COLORS,
+    "reorder_status": STATUS_COLORS,
+    "movement_class": CLASS_COLORS,
+    "gap_type": GAP_COLORS,
+    "abc": {"A": "#0f6cbd", "B": "#5c2e91", "C": "#616161"},
+}
+ROW_TINT = {"REORDER": QColor("#fdf3f4")}
+HEADER_OVERRIDES = {
+    "abc": "ABC", "xyz": "XYZ", "uom": "UoM", "moq": "MOQ", "erp_qty": "ERP qty",
+    "wms_qty": "WMS qty", "wms_gap_lines": "WMS gaps", "wms_gap_qty": "WMS gap qty",
+    "wms_locations": "WMS bins", "difference_pct": "Difference %",
+}
+PERCENT_COLUMNS = {"difference_pct"}
+BOLD = QFont()
+BOLD.setBold(True)
 
-HEADER_OVERRIDES = {"abc": "ABC", "uom": "UoM", "moq": "MOQ"}
+
+def header_label(name: str) -> str:
+    return HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize())
 
 
 class DataFrameModel(QAbstractTableModel):
     def __init__(self, df: pd.DataFrame | None = None, parent=None):
         super().__init__(parent)
         self._df = df if df is not None else pd.DataFrame()
+        self._status_col: str | None = None
 
     def set_frame(self, df: pd.DataFrame) -> None:
         self.beginResetModel()
         self._df = df.reset_index(drop=True)
+        self._status_col = next((c for c in ("status", "reorder_status") if c in self._df.columns), None)
         self.endResetModel()
 
     def frame(self) -> pd.DataFrame:
@@ -40,35 +63,46 @@ class DataFrameModel(QAbstractTableModel):
     def data(self, index: QModelIndex, role=Qt.DisplayRole):
         if not index.isValid():
             return None
+        col = self._df.columns[index.column()]
         value = self._df.iat[index.row(), index.column()]
         if role == Qt.DisplayRole:
-            return self._format(value)
+            return self._format(value, col)
         if role == Qt.UserRole:  # raw value, used for sorting
             if isinstance(value, pd.Timestamp):
                 return value.timestamp()
-            return value if not pd.isna(value) else None
-        if role == Qt.TextAlignmentRole and isinstance(value, (int, float)):
+            if value is None or (not isinstance(value, str) and pd.isna(value)):
+                return None
+            return value
+        if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and col not in BADGE_COLUMNS:
             return int(Qt.AlignRight | Qt.AlignVCenter)
-        if role == Qt.BackgroundRole and "status" in self._df.columns:
-            return STATUS_COLORS.get(self._df.at[index.row(), "status"])
+        if col in BADGE_COLUMNS and isinstance(value, str):
+            if role == Qt.ForegroundRole and value in BADGE_COLUMNS[col]:
+                return QColor(BADGE_COLUMNS[col][value])
+            if role == Qt.FontRole:
+                return BOLD
+        if role == Qt.BackgroundRole and self._status_col:
+            return ROW_TINT.get(self._df.at[index.row(), self._status_col])
         return None
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):  # noqa: N802
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Horizontal:
-            name = str(self._df.columns[section])
-            return HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize())
-        return str(section + 1)
+            return header_label(str(self._df.columns[section]))
+        return None
 
     @staticmethod
-    def _format(value) -> str:
-        if value is None or (isinstance(value, float) and math.isnan(value)):
+    def _format(value, col: str = "") -> str:
+        if value is None or value is pd.NaT or (isinstance(value, float) and math.isnan(value)):
             return ""
         if isinstance(value, pd.Timestamp):
             return value.strftime("%Y-%m-%d")
         if isinstance(value, float):
             if math.isinf(value):
                 return "∞"
-            return f"{value:,.0f}" if abs(value) >= 100 else f"{value:,.2f}"
+            if col in PERCENT_COLUMNS:
+                return f"{value:+.1%}"
+            if value == int(value) or abs(value) >= 100:
+                return f"{value:,.0f}"
+            return f"{value:,.2f}"
         return str(value)

@@ -30,6 +30,9 @@ class MappingProfile:
     decimal: str = "."
     thousands: str | None = None
     sheet: str | int | None = 0  # Excel sheet name or index
+    # Source warehouse code -> canonical code, e.g. WMS "WH-CAIRO" -> ERP "CAI".
+    # Applied to every table, so ERP and WMS files line up for matching.
+    warehouse_aliases: dict[str, str] = field(default_factory=dict)
     tables: dict[str, TableMapping] = field(default_factory=dict)
 
     @classmethod
@@ -49,6 +52,7 @@ class MappingProfile:
             decimal=data.get("decimal", "."),
             thousands=data.get("thousands"),
             sheet=data.get("sheet", 0),
+            warehouse_aliases=data.get("warehouse_aliases", {}),
             tables=tables,
         )
 

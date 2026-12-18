@@ -42,8 +42,8 @@ def demand_lines(movements: pd.DataFrame, level: Level = "warehouse") -> pd.Data
     types = WAREHOUSE_DEMAND_TYPES if level == "warehouse" else COMPANY_DEMAND_TYPES
     wanted = {t.value for t in types} | {MovementType.RETURN.value}
     df = movements[movements["movement_type"].isin(wanted)].copy()
-    df["demand"] = df["quantity"].where(
-        df["movement_type"] != MovementType.RETURN.value, -df["quantity"]
+    df["demand"] = df["quantity"].astype(float).where(
+        df["movement_type"] != MovementType.RETURN.value, -df["quantity"].astype(float)
     )
     return df
 

@@ -16,7 +16,9 @@ ITEMS = [
     ("PK-2002", "Stretch film roll", "ROLL", "Packaging", 9.0, 10, 20, 1, 2.0),
     ("SP-3001", "Bearing 6204", "PCS", "Spare part", 3.2, 30, 0, 0, 0.6),
     ("SP-3002", "V-belt A42", "PCS", "Spare part", 7.5, 30, 0, 0, 0.0),  # dead stock
+    ("SP-3003", "Seal kit pump P-20", "SET", "Spare part", 55.0, 45, 0, 0, 1.0),  # stopped in June
 ]
+STOPPED = {"SP-3003": date(2026, 6, 20)}
 WAREHOUSES = {"CAI": 1.0, "ALX": 0.6}
 START, END = date(2026, 6, 1), date(2026, 11, 30)
 
@@ -37,6 +39,8 @@ while d <= END:
     for code, *_rest in ITEMS:
         base = _rest[-1]
         for wh, f in WAREHOUSES.items():
+            if code in STOPPED and d > STOPPED[code]:
+                continue
             if base and d.weekday() < 6 and rng.random() < 0.8:
                 q = max(1, round(rng.gauss(base * f / 0.8, base * f * 0.4)))
                 moves.append([d.strftime("%d/%m/%Y"), code, wh, q, "Sale" if code.startswith("PK") else "Consumption", f"D{doc:06}"])
@@ -59,7 +63,28 @@ w("on_hand.csv", ["Item No", "Location", "Inventory", "As Of"], [
     ["PK-2001", "CAI", 350, "30/11/2026"], ["PK-2001", "ALX", 9000, "30/11/2026"],
     ["PK-2002", "CAI", 25, "30/11/2026"], ["PK-2002", "ALX", 30, "30/11/2026"],
     ["SP-3001", "CAI", 400, "30/11/2026"], ["SP-3001", "ALX", 6, "30/11/2026"],
-    ["SP-3002", "CAI", 35, "30/11/2026"],
+    ["SP-3002", "CAI", 35, "30/11/2026"], ["SP-3003", "CAI", 60, "30/11/2026"],
+])
+
+# WMS snapshot: bin-level, its own site codes (mapped by warehouse_aliases), with
+# deliberate gaps against the ERP stock above.
+w("wms_stock.csv", ["SKU", "Site", "Bin", "Lot", "UoM", "Qty On Hand", "Snapshot Date"], [
+    ["RM-1001", "WH-CAIRO", "A-01-01", "L2611", "SHT", 60, "30/11/2026"],
+    ["RM-1001", "WH-CAIRO", "A-01-02", "L2611", "SHT", 30, "30/11/2026"],   # 90 = match
+    ["RM-1001", "WH-ALEX", "B-02-01", "L2610", "SHT", 38, "30/11/2026"],    # ERP 40
+    ["RM-1002", "WH-CAIRO", "A-03-01", "", "M", 1200, "30/11/2026"],
+    ["RM-1002", "WH-ALEX", "B-01-04", "", "M", 150, "30/11/2026"],
+    ["PK-2001", "WH-CAIRO", "C-01-01", "", "PCS", 350, "30/11/2026"],
+    ["PK-2001", "WH-ALEX", "C-05-01", "", "PCS", 5000, "30/11/2026"],
+    ["PK-2001", "WH-ALEX", "C-05-02", "", "PCS", 3950, "30/11/2026"],     # 8,950 vs ERP 9,000
+    ["PK-2002", "WH-CAIRO", "D-01-01", "", "ROLL", 25, "30/11/2026"],
+    ["PK-2002", "WH-ALEX", "D-02-01", "", "ROLL", 30, "30/11/2026"],
+    ["SP-3001", "WH-CAIRO", "E-01-01", "", "PCS", 400, "30/11/2026"],
+    ["SP-3001", "WH-ALEX", "E-02-01", "", "BOX", 6, "30/11/2026"],        # unit mismatch
+    # SP-3002 (35 in ERP, CAI) is missing in the WMS
+    ["SP-3003", "WH-CAIRO", "E-03-01", "", "SET", 60, "30/11/2026"],
+    ["SP-3003", "WH-ALEX", "E-04-01", "", "SET", 4, "30/11/2026"],        # not in ERP at ALX
+    ["RM-9999", "WH-CAIRO", "Z-99-99", "", "PCS", 12, "30/11/2026"],      # unknown item
 ])
 w("open_orders.csv", ["Item No", "Location", "Outstanding Qty", "Expected Receipt Date", "PO No"], [
     ["RM-1001", "CAI", 100, "15/12/2026", "PO-7781"],

@@ -15,7 +15,8 @@
         "unit_cost": "Unit Cost",
         "lead_time_days": "Lead Time Days",
         "moq": "MOQ",
-        "order_multiple": "Order Multiple"
+        "order_multiple": "Order Multiple",
+        "service_level": "Service Level"
       }
     },
     "movements": {
@@ -56,6 +57,21 @@
         "due_date": "Expected Receipt Date",
         "reference": "PO No"
       }
+    },
+    "wms_stock": {
+      "columns": {
+        "item_code": "SKU",
+        "warehouse": "Site",
+        "quantity": "Qty On Hand",
+        "location": "Bin",
+        "lot": "Lot",
+        "uom": "UoM",
+        "snapshot_date": "Snapshot Date"
+      }
     }
+  },
+  "warehouse_aliases": {
+    "WH-CAIRO": "CAI",
+    "WH-ALEX": "ALX"
   }
 }

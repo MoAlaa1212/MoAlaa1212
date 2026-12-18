@@ -9,6 +9,7 @@ Load rules per table:
   - items:       upserted by item_code (newer export wins).
   - on_hand:     replaced: each import is the current stock snapshot.
   - open_orders: replaced: each import is the current open PO list.
+  - wms_stock:   replaced: each import is the current WMS stock snapshot.
 """
 
 from __future__ import annotations
@@ -53,6 +54,10 @@ CREATE TABLE IF NOT EXISTS on_hand (
     item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
     snapshot_date TEXT,
     PRIMARY KEY (item_code, warehouse)
+);
+CREATE TABLE IF NOT EXISTS wms_stock (
+    item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
+    location TEXT, lot TEXT, uom TEXT, snapshot_date TEXT
 );
 CREATE TABLE IF NOT EXISTS open_orders (
     item_code TEXT NOT NULL, warehouse TEXT NOT NULL, quantity REAL NOT NULL,
@@ -117,7 +122,7 @@ class Store:
                 else f"INSERT OR IGNORE INTO items ({','.join(cols)}) VALUES ({placeholders})"
             )
             cur.executemany(sql, df[cols].astype(object).where(df[cols].notna(), None).values.tolist())
-        else:  # on_hand / open_orders are snapshots
+        else:  # on_hand / open_orders / wms_stock are snapshots
             cur.execute(f"DELETE FROM {result.table}")
             if result.table == "on_hand":
                 df = df.groupby(["item_code", "warehouse"], as_index=False).agg(
