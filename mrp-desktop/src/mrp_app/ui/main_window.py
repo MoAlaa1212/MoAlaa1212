@@ -204,6 +204,9 @@ class MainWindow(QMainWindow):
 
         self.pages["data"].import_requested.connect(self.import_dialog)
         self.pages["data"].profile_requested.connect(self.load_profile)
+        self.pages["data"].delete_imports.connect(self.delete_imports)
+        self.pages["data"].clear_requested.connect(self.clear_data)
+        self.pages["data"].trim_requested.connect(self.trim_movements)
         self.pages["settings"].changed.connect(self.recalculate)
         self.pages["wms"].tolerance_changed.connect(self._set_tolerance)
 
@@ -399,6 +402,48 @@ class MainWindow(QMainWindow):
             self.store.close()
             self.store = Store(path)
             self.refresh()
+
+    # ---- removing data -----------------------------------------------------------
+    def _confirm(self, text: str) -> bool:
+        return QMessageBox.question(self, APP_NAME, tr(text), QMessageBox.Yes | QMessageBox.No,
+                                    QMessageBox.No) == QMessageBox.Yes
+
+    def _remove(self, label: str, action) -> None:
+        """Back up, run `action(store)` in the background, then reload."""
+        store = self.store
+
+        def work():
+            try:
+                store.backup(backup_dir())
+            except Exception:
+                log_error("Backup before removing data failed")
+            return action(store)
+
+        def done(n):
+            self.statusBar().showMessage(tr(f"Removed {n:,} rows"), 8000)
+            self.refresh()
+
+        self.background.run(work, done, self._job_failed, label)
+
+    def delete_imports(self, ids: list) -> None:
+        b = self.pages["data"].batches.model.frame()
+        names = b[b["id"].isin(ids)]["file"].astype(str).tolist()
+        shown = "\n".join(names[:10]) + ("\n…" if len(names) > 10 else "")
+        if self._confirm(f"Delete {len(ids)} import(s) and the rows they brought in?\n\n{shown}"):
+            self._remove("Deleting imports…", lambda s: s.delete_batches(ids))
+
+    def clear_data(self, table: str) -> None:
+        if not table:
+            if self._confirm("Clear everything: all imported data and the import history?"):
+                self._remove("Clearing…", lambda s: s.clear_all())
+            return
+        label = P.DataPage.TABLE_LABELS.get(table, table)
+        if self._confirm(f"Remove all '{label}' data and its import history?"):
+            self._remove("Clearing…", lambda s: s.clear_table(table))
+
+    def trim_movements(self, day) -> None:
+        if self._confirm(f"Remove stock movements dated before {day:%Y-%m-%d}?"):
+            self._remove("Removing old movements…", lambda s: s.delete_movements_before(day))
 
     def set_language(self, code: str) -> None:
         save_language(settings_path(), code)

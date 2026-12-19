@@ -150,6 +150,12 @@ QMessageBox {{ background: {MIDNIGHT}; }}
 QCompleter, QListView {{ background: {SURFACE}; color: {IVORY}; }}
 """
 
+DANGER_QSS = """
+QPushButton#Danger { color: #EB5757; border: 1px solid #EB5757; }
+QPushButton#Danger:hover { background: #2a1515; }
+"""
+QSS += DANGER_QSS
+
 # Arabic: letter spacing breaks the joined letters, so it is switched off.
 RTL_QSS = """
 #BrandTag, #PageEyebrow, #CardTitle { letter-spacing: 0px; }

@@ -80,7 +80,7 @@ AR: dict[str, str] = {
     "Stock health": "صحة المخزون", "Expiry & batches": "الصلاحية والتشغيلات", "Consumption": "الاستهلاك",
     "WMS vs ERP": "مطابقة WMS مع ERP", "Reports": "التقارير", "Data": "البيانات", "Settings": "الإعدادات",
     "RETHINKING  ·  MRP ANALYZER": "ريثينكينج  ·  محلل MRP", "MRP ANALYZER": "محلل MRP",
-    "v0.5.0  ·  reads ERP exports, never writes": "v0.5.0  ·  يقرأ ملفات ERP ولا يكتب فيها",
+    "v0.5.1  ·  reads ERP exports, never writes": "v0.5.1  ·  يقرأ ملفات ERP ولا يكتب فيها",
     "Find item by code or description  (Ctrl+F)": "ابحث عن صنف بالكود أو الوصف  (Ctrl+F)",
     "Search…": "بحث…",
     # subtitles
@@ -256,6 +256,13 @@ AR: dict[str, str] = {
     "no unit cost": "لا توجد تكلفة", "from the item master": "من بيانات الصنف", "default (no data)": "افتراضي (لا بيانات)",
     "no received PO lines yet": "لا توجد استلامات بعد", "needs due dates on POs": "يحتاج تواريخ استحقاق لأوامر الشراء",
     "no movements imported": "لم يتم استيراد حركات",
+    "Remove old data": "حذف البيانات القديمة", "Delete selected imports": "حذف الملفات المحددة",
+    "Remove movements before": "حذف الحركات قبل", "Remove": "حذف", "Clear this data": "مسح هذه البيانات",
+    "Clear everything": "مسح كل شيء", "Rows in use": "سطور مستخدمة", "File": "الملف", "Imported at": "وقت الاستيراد", "Rows imported": "سطور مستوردة", "in use": "مستخدم",
+    "replaced / empty": "مستبدل / فارغ",
+    "A backup of the local database is taken first. Removed files can be imported again.":
+        "تُؤخذ نسخة احتياطية من قاعدة البيانات المحلية أولاً. يمكن استيراد الملفات المحذوفة مرة أخرى.",
+    "Clear everything: all imported data and the import history?": "مسح كل شيء: كل البيانات المستوردة وسجل الاستيراد؟",
     "No master": "ليس بالبيانات", "No ERP": "ليس في ERP", "No WMS": "ليس في WMS", "UoM ": "الوحدة",
     "Qty": "الكمية", "Match": "مطابق", "No Stock": "لا مخزون", "Non-moving": "راكد",
 }
@@ -291,6 +298,7 @@ PATTERNS = [(re.compile(p), t) for p, t in [
     (r"(\d+) items · (.+)% of stock value", "{0} صنف · {1}% من قيمة المخزون"),
     (r"([\d,]+) of ([\d,]+) rows", "{0} من {1} سطر"),
     (r"([\d,]+) items", "{0} صنف"),
+    (r"Removed ([\d,]+) rows", "تم حذف {0} سطر"),
     (r"data up to (.+)", "البيانات حتى {0}"),
     (r"workspace (.+)", "مساحة العمل {0}"),
     (r"Top 10 (.+) by consumption (value|quantity)", "أعلى 10 حسب {1} الاستهلاك"),

@@ -37,7 +37,7 @@ BOLD.setBold(True)
 
 
 # Columns whose values are codes the app writes (statuses, methods): shown translated.
-TRANSLATED_VALUES = {"method", "forecast_method", "lead_time_source", "demand_basis", "movement_class"}
+TRANSLATED_VALUES = {"table_name", "method", "forecast_method", "lead_time_source", "demand_basis", "movement_class"}
 
 
 def header_label(name: str) -> str:

@@ -36,6 +36,7 @@ from sqlalchemy import (
     create_engine,
     delete,
     event,
+    func,
     inspect,
     insert,
     select,
@@ -76,7 +77,7 @@ import_batches = Table(
 )
 TABLE_DEFS: dict[str, Table] = {
     "items": Table("items", metadata, _col("item_code", primary_key=True),
-                   *[_col(c) for c in TABLES["items"].columns if c != "item_code"]),
+                   *[_col(c) for c in TABLES["items"].columns if c != "item_code"], Column("batch_id", Integer)),
     "movements": Table(
         "movements", metadata,
         Column("id", Integer, primary_key=True, autoincrement=True),
@@ -84,10 +85,13 @@ TABLE_DEFS: dict[str, Table] = {
         *[_col(c, nullable=c in STORED_MOVEMENT_COLUMNS[5:]) for c in STORED_MOVEMENT_COLUMNS],
     ),
     "on_hand": Table("on_hand", metadata, _col("item_code", primary_key=True), _col("warehouse", primary_key=True),
-                     _col("quantity", nullable=False), _col("snapshot_date")),
-    "wms_stock": Table("wms_stock", metadata, *[_col(c) for c in TABLES["wms_stock"].columns]),
-    "open_orders": Table("open_orders", metadata, *[_col(c) for c in TABLES["open_orders"].columns]),
-    "purchase_orders": Table("purchase_orders", metadata, *[_col(c) for c in TABLES["purchase_orders"].columns]),
+                     _col("quantity", nullable=False), _col("snapshot_date"), Column("batch_id", Integer)),
+    "wms_stock": Table("wms_stock", metadata, *[_col(c) for c in TABLES["wms_stock"].columns],
+                       Column("batch_id", Integer)),
+    "open_orders": Table("open_orders", metadata, *[_col(c) for c in TABLES["open_orders"].columns],
+                         Column("batch_id", Integer)),
+    "purchase_orders": Table("purchase_orders", metadata, *[_col(c) for c in TABLES["purchase_orders"].columns],
+                             Column("batch_id", Integer)),
 }
 
 
@@ -227,19 +231,19 @@ class Store:
         elif result.table == "items":
             cols = [c for c in TABLES["items"].columns if c in df.columns]
             df = df[cols].drop_duplicates("item_code", keep="last")
-            existing = pd.read_sql_query(select(table), conn)
+            existing = pd.read_sql_query(select(table), conn).drop(columns=["batch_id"])
             existing = existing[existing["item_code"].isin(set(df["item_code"]))].set_index("item_code")
             merged = df.set_index("item_code")
             keep = [c for c in existing.columns if c not in merged.columns]
             if keep:  # columns this export doesn't have keep their earlier values
                 merged = merged.join(existing[keep], how="left")
             self._delete_keys(conn, table, ["item_code"], df[["item_code"]])
-            self._insert(conn, table, merged.reset_index())
+            self._insert(conn, table, merged.reset_index().assign(batch_id=batch_id))
         elif result.table == "purchase_orders":
             cols = [c for c in TABLES["purchase_orders"].columns if c in df.columns]
             self._delete_keys(conn, table, ["po_number", "item_code"],
                               df[["po_number", "item_code"]].drop_duplicates())
-            self._insert(conn, table, df[cols])
+            self._insert(conn, table, df[cols].assign(batch_id=batch_id))
         else:  # on_hand / open_orders / wms_stock are snapshots
             conn.execute(delete(table))
             if result.table == "on_hand":
@@ -247,6 +251,7 @@ class Store:
                     {c: ("sum" if c == "quantity" else "max") for c in df.columns
                      if c not in ("item_code", "warehouse")}
                 )
+            df = df.assign(batch_id=batch_id)
             self._insert(conn, table, df[[c for c in df.columns if c in table.c]])
         return int(batch_id)
 
@@ -278,11 +283,81 @@ class Store:
         return df
 
     def batches(self) -> pd.DataFrame:
+        """Every import, newest first, with how many of its rows are still in use
+        (a newer snapshot replaces the older one; deleting old movements shrinks it)."""
         b = import_batches
         with self.lock, self.engine.connect() as conn:
-            return pd.read_sql_query(
+            df = pd.read_sql_query(
                 select(b.c.id, b.c.table_name, b.c.source_file, b.c.rows_read, b.c.rows_imported, b.c.imported_at)
                 .order_by(b.c.id.desc()), conn)
+            in_use: dict[int, int] = {}
+            for table in TABLE_DEFS.values():
+                rows = conn.execute(
+                    select(table.c.batch_id, func.count()).where(table.c.batch_id.is_not(None))
+                    .group_by(table.c.batch_id)).all()
+                for bid, n in rows:
+                    in_use[int(bid)] = in_use.get(int(bid), 0) + int(n)
+            latest = df.groupby("table_name")["id"].max() if not df.empty else pd.Series(dtype=int)
+            legacy = {name: conn.execute(select(func.count()).select_from(t).where(t.c.batch_id.is_(None))).scalar()
+                      for name, t in TABLE_DEFS.items()}
+        df["rows_in_use"] = df["id"].map(in_use).fillna(0).astype(int)
+        # Rows saved by versions before 0.5.1 have no import id: count them on the newest import.
+        for name, n in legacy.items():
+            if n and name in latest.index:
+                df.loc[df["id"] == latest[name], "rows_in_use"] += int(n)
+        df["status"] = df["rows_in_use"].map(lambda n: "in use" if n else "replaced / empty")
+        cols = ["id", "table_name", "source_file", "imported_at", "rows_imported", "rows_in_use", "status", "rows_read"]
+        return df[cols]
+
+    def counts(self) -> dict[str, int]:
+        with self.lock, self.engine.connect() as conn:
+            return {name: int(conn.execute(select(func.count()).select_from(t)).scalar())
+                    for name, t in TABLE_DEFS.items()}
+
+    def delete_batches(self, ids: list[int]) -> int:
+        """Remove imports and the rows they brought in. Returns rows removed.
+        Removing a file also lets it be imported again."""
+        removed = 0
+        b = import_batches
+        with self.lock, self.engine.begin() as conn:
+            info = dict(conn.execute(select(b.c.id, b.c.table_name).where(b.c.id.in_(list(ids)))).all())
+            for bid, name in info.items():
+                table = TABLE_DEFS[name]
+                removed += conn.execute(delete(table).where(table.c.batch_id == bid)).rowcount or 0
+                newest = conn.execute(select(func.max(b.c.id)).where(b.c.table_name == name)).scalar()
+                if bid == newest:  # rows from before 0.5.1 belong to the newest import
+                    removed += conn.execute(delete(table).where(table.c.batch_id.is_(None))).rowcount or 0
+                conn.execute(delete(b).where(b.c.id == bid))
+        return removed
+
+    def clear_table(self, name: str) -> int:
+        """Remove all data of one kind and its import history."""
+        table = TABLE_DEFS[name]
+        with self.lock, self.engine.begin() as conn:
+            n = conn.execute(delete(table)).rowcount or 0
+            conn.execute(delete(import_batches).where(import_batches.c.table_name == name))
+        return n
+
+    def delete_movements_before(self, day) -> int:
+        """Remove stock movements dated before `day` (kept: that day and later).
+        Imports left with no rows are removed from the history."""
+        t = TABLE_DEFS["movements"]
+        cutoff = pd.Timestamp(day).strftime("%Y-%m-%d")
+        b = import_batches
+        with self.lock, self.engine.begin() as conn:
+            n = conn.execute(delete(t).where(t.c.date < cutoff)).rowcount or 0
+            used = {r[0] for r in conn.execute(select(t.c.batch_id).distinct()).all()}
+            empty = [bid for (bid,) in conn.execute(select(b.c.id).where(b.c.table_name == "movements")).all()
+                     if bid not in used]
+            if empty and None not in used:
+                conn.execute(delete(b).where(b.c.id.in_(empty)))
+        return n
+
+    def clear_all(self) -> int:
+        with self.lock, self.engine.begin() as conn:
+            n = sum(conn.execute(delete(t)).rowcount or 0 for t in TABLE_DEFS.values())
+            conn.execute(delete(import_batches))
+        return n
 
     def copy_to(self, other: "Store") -> dict[str, int]:
         """Copy every table into another (empty) workspace, e.g. local file -> SQL Server.

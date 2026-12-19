@@ -7,6 +7,7 @@ import math
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -800,6 +801,9 @@ class DataPage(Page):
 
     import_requested = Signal(str)
     profile_requested = Signal()
+    delete_imports = Signal(list)  # import ids
+    clear_requested = Signal(str)  # table name, or "" for everything
+    trim_requested = Signal(object)  # remove movements before this date
 
     TABLE_LABELS = {
         "movements": "Stock movements (item ledger)",
@@ -836,12 +840,73 @@ class DataPage(Page):
         self.info.setObjectName("PageSubtitle")
         self.lay.addWidget(self.info)
         self.lay.addWidget(section_title("Import history"))
-        self.batches = self.table(("table_name",))
+        self.batches = self.table(("data", "status"))
+        self.batches.view.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.lay.addWidget(self.batches, 1)
+
+        from PySide6.QtCore import QDate  # noqa: PLC0415
+        from PySide6.QtWidgets import QDateEdit  # noqa: PLC0415
+
+        manage = Card()
+        manage.body.addWidget(section_title("Remove old data"))
+        note = QLabel("A backup of the local database is taken first. Removed files can be imported again.")
+        note.setObjectName("CardNote")
+        manage.body.addWidget(note)
+        r1 = QHBoxLayout()
+        self.del_btn = QPushButton("Delete selected imports")
+        self.del_btn.clicked.connect(self._delete_selected)
+        r1.addWidget(self.del_btn)
+        r1.addSpacing(18)
+        r1.addWidget(QLabel("Remove movements before"))
+        self.before = QDateEdit(QDate.currentDate().addYears(-2))
+        self.before.setCalendarPopup(True)
+        self.before.setDisplayFormat("yyyy-MM-dd")
+        r1.addWidget(self.before)
+        trim = QPushButton("Remove")
+        trim.clicked.connect(lambda: self.trim_requested.emit(self.before.date().toPython()))
+        r1.addWidget(trim)
+        r1.addSpacing(18)
+        self.clear_kind = QComboBox()
+        for k, label in self.TABLE_LABELS.items():
+            self.clear_kind.addItem(label, k)
+        r1.addWidget(self.clear_kind)
+        clear = QPushButton("Clear this data")
+        clear.clicked.connect(lambda: self.clear_requested.emit(self.clear_kind.currentData()))
+        r1.addWidget(clear)
+        r1.addStretch()
+        wipe = QPushButton("Clear everything")
+        wipe.setObjectName("Danger")
+        wipe.clicked.connect(lambda: self.clear_requested.emit(""))
+        r1.addWidget(wipe)
+        manage.body.addLayout(r1)
+        self.lay.addWidget(manage)
+
+    def selected_import_ids(self) -> list[int]:
+        df = self.batches.model.frame()
+        if df.empty:
+            return []
+        rows = {self.batches.proxy.mapToSource(i).row() for i in self.batches.view.selectionModel().selectedRows()}
+        return [int(df.iloc[r]["id"]) for r in sorted(rows)]
+
+    def _delete_selected(self):
+        ids = self.selected_import_ids()
+        if ids:
+            self.delete_imports.emit(ids)
 
     def set_state(self, counts: dict[str, int], batches: pd.DataFrame, info: str) -> None:
         for k, card in self.count_cards.items():
             card.set(f"{counts.get(k, 0):,}", "rows")
+        from pathlib import Path  # noqa: PLC0415
+
+        if not batches.empty:
+            batches = pd.DataFrame({
+                "id": batches["id"],
+                "data": batches["table_name"].map(lambda t: tr(self.TABLE_LABELS.get(t, t))),
+                "file": batches["source_file"].map(lambda p: Path(str(p)).name),
+                "imported_at": batches["imported_at"].astype(str).str.replace("T", " "),
+                "rows_imported": batches["rows_imported"], "rows_in_use": batches["rows_in_use"],
+                "status": batches["status"], "folder": batches["source_file"].map(lambda p: str(Path(str(p)).parent)),
+            })
         self.batches.set_frame(batches)
         self.info.setText(info)
 

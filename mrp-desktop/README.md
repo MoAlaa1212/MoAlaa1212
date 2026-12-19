@@ -91,6 +91,14 @@ folder. Uninstalling or updating the app keeps this folder. Data from older vers
 `Documents\MRP Analyzer` is moved over on first start. *File → Open workspace…* opens or
 creates another database file, for example one per company.
 
+### Removing old data
+
+The *Data* page lists every import with how many of its rows are still in use (a newer
+stock snapshot replaces the older one). Under *Remove old data* you can delete selected
+imports with the rows they brought in (select several with Ctrl or Shift; the file can then
+be imported again), remove stock movements before a date, clear one kind of data, or
+clear everything. Each asks first, and the local database is backed up before the change.
+
 ### Arabic
 
 *Language → العربية* switches the whole interface to Arabic, right to left (menus,

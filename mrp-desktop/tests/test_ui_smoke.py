@@ -185,3 +185,20 @@ def test_empty_workspace_opens(profile):
         win.go(key)
     win.close()
     app.processEvents()
+
+
+def test_data_page_delete_selected_import(window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    page = window.pages["data"]
+    df = page.batches.model.frame()
+    row = int(df.index[df["data"] == "WMS stock (bins / lots)"][0])
+    page.batches.view.selectRow(page.batches.proxy.mapFromSource(page.batches.model.index(row, 0)).row())
+    ids = page.selected_import_ids()
+    assert len(ids) == 1
+    window.delete_imports(ids)
+    assert window.store.counts()["wms_stock"] == 0
+    assert window.pages["wms"].table_.model.rowCount() == 0
+    window.clear_data("")
+    assert sum(window.store.counts().values()) == 0
