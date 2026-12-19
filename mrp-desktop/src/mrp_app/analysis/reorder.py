@@ -36,6 +36,7 @@ class ReorderParams:
     abc_a_share: float = 0.80
     abc_b_share: float = 0.95
     use_forecast: bool = True  # plan on forecast demand instead of the historical average
+    demand_window_days: int = 365  # history used for the demand rate (0 = all of it)
 
 
 def z_value(service_level: float) -> float:

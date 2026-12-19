@@ -84,8 +84,11 @@ TABLE_DEFS: dict[str, Table] = {
         Column("batch_id", Integer),
         *[_col(c, nullable=c in STORED_MOVEMENT_COLUMNS[5:]) for c in STORED_MOVEMENT_COLUMNS],
     ),
-    "on_hand": Table("on_hand", metadata, _col("item_code", primary_key=True), _col("warehouse", primary_key=True),
-                     _col("quantity", nullable=False), _col("snapshot_date"), Column("batch_id", Integer)),
+    # One row per item + warehouse + brand: the same code can be stocked under several brands.
+    "on_hand": Table("on_hand", metadata, _col("item_code", nullable=False), _col("warehouse", nullable=False),
+                     _col("quantity", nullable=False),
+                     *[_col(c) for c in TABLES["on_hand"].columns if c not in ("item_code", "warehouse", "quantity")],
+                     Column("batch_id", Integer)),
     "wms_stock": Table("wms_stock", metadata, *[_col(c) for c in TABLES["wms_stock"].columns],
                        Column("batch_id", Integer)),
     "open_orders": Table("open_orders", metadata, *[_col(c) for c in TABLES["open_orders"].columns],
@@ -164,6 +167,14 @@ class Store:
     def _upgrade(self) -> None:
         """Add columns that newer versions store to a database made by an older one."""
         insp = inspect(self.engine)
+        if "on_hand" in insp.get_table_names() and "brand" not in {c["name"] for c in insp.get_columns("on_hand")}:
+            # 0.5 keyed stock on item + warehouse; rebuild it so brands get their own rows.
+            with self.engine.begin() as conn:
+                old = pd.read_sql_query(text("SELECT * FROM on_hand"), conn)
+                conn.execute(text("DROP TABLE on_hand"))
+                TABLE_DEFS["on_hand"].create(conn)
+                self._insert(conn, TABLE_DEFS["on_hand"], old[[c for c in old.columns if c in TABLE_DEFS["on_hand"].c]])
+            insp = inspect(self.engine)
         with self.engine.begin() as conn:
             for name, table in TABLE_DEFS.items():
                 have = {c["name"] for c in insp.get_columns(name)}
@@ -247,10 +258,14 @@ class Store:
         else:  # on_hand / open_orders / wms_stock are snapshots
             conn.execute(delete(table))
             if result.table == "on_hand":
-                df = df.groupby(["item_code", "warehouse"], as_index=False).agg(
-                    {c: ("sum" if c == "quantity" else "max") for c in df.columns
-                     if c not in ("item_code", "warehouse")}
+                keys = ["item_code", "warehouse"] + (["brand"] if "brand" in df.columns else [])
+                if "brand" in df.columns:
+                    df["brand"] = df["brand"].fillna("")
+                df = df.groupby(keys, as_index=False).agg(
+                    {c: ("sum" if c == "quantity" else "first") for c in df.columns if c not in keys}
                 )
+                if "brand" in df.columns:
+                    df["brand"] = df["brand"].replace("", None)
             df = df.assign(batch_id=batch_id)
             self._insert(conn, table, df[[c for c in df.columns if c in table.c]])
         return int(batch_id)

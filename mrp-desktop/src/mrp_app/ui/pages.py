@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -197,7 +198,7 @@ class ItemsPage(Page):
 # ---------------------------------------------------------------------------------
 class Item360Page(Page):
     title = "Item 360"
-    subtitle = "One item across every module: stock, demand, lead time, classes, replenishment and WMS."
+    subtitle = "One item across every module: stock, consumption, classes, planning, suppliers and WMS."
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -205,39 +206,62 @@ class Item360Page(Page):
         self.picker = QComboBox()
         self.picker.setEditable(True)
         self.picker.setInsertPolicy(QComboBox.NoInsert)
-        self.picker.setMinimumWidth(380)
+        self.picker.setMinimumWidth(420)
         self.picker.activated.connect(lambda _i: self.show_item(self.picker.currentData()))
         top.addWidget(QLabel("Item:"))
         top.addWidget(self.picker)
         top.addStretch()
         self.lay.addLayout(top)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        inner = QWidget()
+        body = QVBoxLayout(inner)
+        body.setContentsMargins(0, 0, 6, 0)
+        body.setSpacing(10)
+
         self.name = QLabel()
         self.name.setObjectName("SectionTitle")
-        self.lay.addWidget(self.name)
+        self.name.setWordWrap(True)
+        body.addWidget(self.name)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color: {GOLD};")
+        body.addWidget(self.note)
 
         grid = QGridLayout()
         grid.setSpacing(10)
         self.cards = {
-            "on_hand": KpiCard("On hand (all warehouses)"),
+            "on_hand": KpiCard("Current stock"),
             "value": KpiCard("Stock value"),
-            "demand": KpiCard("Average demand / day"),
+            "consumption": KpiCard("Consumption, last 12 months"),
+            "last": KpiCard("Last movement"),
+            "class": KpiCard("Movement class"),
+            "rop": KpiCard("Reorder point"),
+            "forecast": KpiCard("Forecast"),
             "cover": KpiCard("Days of cover"),
             "lead": KpiCard("Lead time"),
-            "class": KpiCard("Movement class"),
             "reorder": KpiCard("Replenishment"),
+            "turnover": KpiCard("Turnover"),
             "wms": KpiCard("WMS vs ERP"),
         }
         for i, c in enumerate(self.cards.values()):
             grid.addWidget(c, i // 4, i % 4)
-        self.lay.addLayout(grid)
+        body.addLayout(grid)
 
-        split = QSplitter(Qt.Horizontal)
         chart_card = Card()
-        chart_card.body.addWidget(section_title("Monthly consumption (gold) and forecast (grey)"))
+        chart_card.body.addWidget(section_title("Monthly consumption, last 18 months (gold) and forecast (grey)"))
         self.chart = BarChart()
+        self.chart.setMinimumHeight(230)
         chart_card.body.addWidget(self.chart)
+        body.addWidget(chart_card)
+
         self.tabs = QTabWidget()
+        self.tabs.setMinimumHeight(360)
+        self.month_year = self.table()
+        self.by_year = self.table()
+        self.brands = self.table(("brand", "warehouse"))
         self.wh = self.table()
         self.moves = self.table(("warehouse", "movement_type"))
         self.pos = self.table()
@@ -245,17 +269,19 @@ class Item360Page(Page):
         self.batch_tab = self.table(("warehouse", "expiry_status"))
         self.wms = self.table()
         self.transfers = self.table()
-        self.tabs.addTab(self.wh, "By warehouse")
-        self.tabs.addTab(self.moves, "Movements")
-        self.tabs.addTab(self.pos, "Open POs")
-        self.tabs.addTab(self.po_hist, "PO history")
-        self.tabs.addTab(self.batch_tab, "Batches")
-        self.tabs.addTab(self.wms, "WMS vs ERP")
-        self.tabs.addTab(self.transfers, "Transfers")
-        split.addWidget(chart_card)
-        split.addWidget(self.tabs)
-        split.setSizes([420, 780])
-        self.lay.addWidget(split, 1)
+        for w, label in ((self.month_year, "Consumption by month"), (self.by_year, "By year"),
+                         (self.brands, "Stock by brand"), (self.wh, "By warehouse"), (self.moves, "Movements"),
+                         (self.pos, "Open POs"), (self.po_hist, "PO history"), (self.batch_tab, "Batches"),
+                         (self.wms, "WMS vs ERP"), (self.transfers, "Transfers")):
+            self.tabs.addTab(w, label)
+        body.addWidget(self.tabs, 1)
+        scroll.setWidget(inner)
+        self.lay.addWidget(scroll, 1)
+
+        for key, tab in (("on_hand", self.brands), ("value", self.brands), ("consumption", self.month_year),
+                         ("last", self.moves), ("rop", self.wh), ("reorder", self.wh), ("cover", self.wh),
+                         ("lead", self.po_hist), ("wms", self.wms), ("forecast", self.by_year)):
+            self.cards[key].clicked.connect(lambda t=tab: self.tabs.setCurrentWidget(t))
         self.current: str | None = None
 
     def update_analysis(self, a):
@@ -271,58 +297,113 @@ class Item360Page(Page):
         if self.current:
             self.show_item(self.current)
 
+    @staticmethod
+    def _num(v) -> float | None:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return f if f == f else None
+
     def show_item(self, code: str | None) -> None:
         if not code or self.analysis is None:
             return
         self.current = code
         self.picker.setCurrentIndex(max(self.picker.findData(code), 0))
-        d = self.analysis.item_detail(code)
+        a = self.analysis
+        d = a.item_detail(code)
         p = d["profile"]
         if p is None:
             return
-        desc = p["description"] if isinstance(p["description"], str) else "(not in item master)"
-        cat = p["category"] if isinstance(p["category"], str) else ""
-        self.name.setText(f"{code} — {desc}" + (f"   ·   {cat}" if cat else ""))
-        uom = p["uom"] if isinstance(p["uom"], str) else ""
-        self.cards["on_hand"].set(f"{p['on_hand']:,.0f} {uom}", f"on order {p['on_order']:,.0f} · {p['warehouses']} warehouse(s)")
-        self.cards["value"].set(money(p["stock_value"]), f"unit cost {p['unit_cost']:,.2f}" if p["unit_cost"] == p["unit_cost"] else "no unit cost")
-        fc_next = p.get("forecast_next_month")
-        fc_note = (f" · forecast next month {fc_next:,.0f} ({p['forecast_method'].lower()})"
-                   if isinstance(fc_next, (int, float)) and fc_next == fc_next and isinstance(p.get("forecast_method"), str) else "")
-        self.cards["demand"].set(f"{p['avg_daily']:,.2f}", f"monthly ≈ {p['avg_daily'] * 30.4:,.0f} · turnover {p['turnover']:,.1f}×/yr{fc_note}")
+        num = self._num
+
+        def text(v) -> str:
+            return v if isinstance(v, str) and v.strip() else ""
+
+        desc, brand, cat, uom = text(p["description"]), text(p["brand"]), text(p["category"]), text(p["uom"])
+        brands = d["brands"]
+        stocked = [b for b in brands["brand"].unique() if b != "(no brand)"] if not brands.empty else []
+        if stocked:
+            brand = ", ".join(stocked[:4]) + (" …" if len(stocked) > 4 else "")
+        parts = [x for x in (brand, cat, uom) if x]
+        self.name.setText(f"{code} — {desc or tr('(no name)')}" + ("   ·   " + "  ·  ".join(parts) if parts else ""))
+        if not p["in_master"]:
+            msg = tr("Not in the item master") + (": " + tr("name taken from the stock or movement files") if desc else "")
+            if d.get("closest_master"):
+                msg += f" · {tr('closest code in the master')}: {d['closest_master']}"
+            self.note.setText(msg)
+            self.note.show()
+        else:
+            self.note.hide()
+
+        n_brands = brands["brand"].nunique() if not brands.empty else 0
+        self.cards["on_hand"].set(
+            f"{p['on_hand']:,.0f} {uom}",
+            f"on order {p['on_order']:,.0f} · {p['warehouses']} warehouse(s) · {n_brands} brand(s)")
+        cost = num(p["unit_cost"])
+        self.cards["value"].set(money(p["stock_value"]), f"unit cost {cost:,.2f}" if cost is not None else "no unit cost")
+
+        c12, ytd, prev = p["consumption_12m"], p["consumption_ytd"], p["consumption_prev_ytd"]
+        yoy = f" ({(ytd - prev) / prev:+.0%} vs last year)" if prev > 0 else ""
+        self.cards["consumption"].set(
+            f"{c12:,.0f} {uom}",
+            f"avg {p['avg_monthly_12m']:,.1f}/month · {a.as_of.year} to date {ytd:,.0f}{yoy}")
+
+        if pd.notna(p["last_movement_date"]):
+            mtype = tr(str(p["last_movement_type"]).replace("_", " ").title())
+            rec = f" · last receipt {p['last_receipt_date']:%Y-%m-%d}" if pd.notna(p["last_receipt_date"]) else ""
+            self.cards["last"].set(f"{p['last_movement_date']:%Y-%m-%d}",
+                                   f"{mtype} {num(p['last_movement_qty']) or 0:,.0f} · "
+                                   + (f"{int(p['days_since_movement'])} days ago" if p["days_since_movement"] else "latest")
+                                   + rec)
+        else:
+            self.cards["last"].set("–", "no movements imported")
+
+        cls = p["movement_class"]
+        self.cards["class"].set(cls, f"used in {int(p['months_active_12m'])} of last 12 months · "
+                                     f"ABC {p['abc']} · XYZ {p['xyz'] or '–'}")
+        self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(cls, GOLD)}")
+
+        self.cards["rop"].set(f"{p['reorder_point']:,.0f}",
+                              f"safety stock {p['safety_stock']:,.0f} · min {p['reorder_point']:,.0f} / "
+                              f"max {p['max_stock']:,.0f}")
+        n1, n3 = num(p.get("forecast_next_month")), num(p.get("forecast_next_3_months"))
+        method = text(p.get("forecast_method"))
+        acc = num(p.get("forecast_accuracy"))
+        if n1 is not None:
+            note = f"next 3 months {n3 or 0:,.0f} · {method.lower()}" + (f" · accuracy {acc:.0%}" if acc is not None else "")
+            self.cards["forecast"].set(f"{n1:,.0f} / month", note)
+        else:
+            self.cards["forecast"].set(f"{p['avg_monthly_12m']:,.0f} / month", "from last 12 months' average")
+
         cover = p["days_of_cover"]
-        self.cards["cover"].set("∞" if math.isinf(cover) else f"{cover:,.0f} days",
-                                f"last demand {p['last_demand_date']:%Y-%m-%d}" if pd.notna(p["last_demand_date"]) else "no demand in period")
+        so = p["stockout_date"]
+        self.cards["cover"].set(
+            "∞" if math.isinf(cover) else f"{cover:,.0f} days",
+            f"runs out ≈ {so:%Y-%m-%d}" if pd.notna(so) else ("no stock" if p["on_hand"] <= 0 else "no demand"))
+
         src = p.get("lead_time_source", "")
         if src == "measured":
             lead_note = f"measured from {int(p['po_receipts'])} receipts"
+            if num(p.get("on_time_pct")) is not None:
+                lead_note += f" · on time {p['on_time_pct']:.0%}"
         else:
             lead_note = {"item master": "from the item master", "default": "default (no data)"}.get(src, "")
-        if src == "measured" and p.get("on_time_pct") == p.get("on_time_pct") and p.get("on_time_pct") is not None:
-            lead_note += f" · on time {p['on_time_pct']:.0%}"
-        self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", f"{lead_note} · reorder point {p['reorder_point']:,.0f}")
-        self.cards["class"].set(p["movement_class"], f"ABC {p['abc']} · XYZ {p['xyz'] or '–'}")
-        self.cards["class"].value.setStyleSheet(f"color: {CLASS_COLORS.get(p['movement_class'], GOLD)}")
-        self.cards["reorder"].set(p["reorder_status"] or "–", f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
+        supplier = text(p.get("main_supplier"))
+        self.cards["lead"].set(f"{p['lead_time_days']:,.0f} days", lead_note + (f" · {supplier}" if supplier else ""))
+        self.cards["reorder"].set(p["reorder_status"] or "–",
+                                  f"suggested {p['suggested_qty']:,.0f}" if p["suggested_qty"] else "no order needed")
+        self.cards["reorder"].value.setStyleSheet(f"color: {STATUS_COLORS.get(p['reorder_status'], GOLD)}")
+        turn = p["turnover"]
+        self.cards["turnover"].set("–" if not np.isfinite(turn) or turn == 0 else f"{turn:,.1f}×/yr",
+                                   f"demand {p['planning_daily']:,.2f}/day used for planning")
         self.cards["wms"].set(f"{p['wms_gap_lines']} gap(s)" if p["wms_gap_lines"] else "Matched",
                               f"net difference {p['wms_gap_qty']:+,.0f}" if p["wms_gap_lines"] else "")
-        monthly = d["monthly"].tail(12)
-        fseries = d.get("forecast", pd.Series(dtype=float))
-        labels = [pd.Timestamp(str(m)).strftime("%b") for m in monthly.index]
-        values = [float(v) for v in monthly.values]
-        colors = [GOLD] * len(values)
-        for m, v in fseries.items():
-            labels.append(pd.Timestamp(str(m)).strftime("%b"))
-            values.append(float(v))
-            colors.append(MUTED)
-        if len(labels) > 8:  # keep every month readable on a narrow chart
-            labels = [lbl[0] for lbl in labels]
-        # Chart categories must be unique: pad repeats with invisible zero-width spaces.
-        seen: dict[str, int] = {}
-        for i, lbl in enumerate(labels):
-            seen[lbl] = seen.get(lbl, -1) + 1
-            labels[i] = lbl + "\u200b" * seen[lbl]
-        self.chart.set_data(labels, values, colors)
+
+        self._chart(d)
+        self.month_year.set_frame(d["month_year"])
+        self.by_year.set_frame(d["by_year"])
+        self.brands.set_frame(brands)
         self.wh.set_frame(d["warehouses"])
         self.moves.set_frame(d["movements"])
         self.pos.set_frame(d["open_orders"])
@@ -331,8 +412,27 @@ class Item360Page(Page):
         self.wms.set_frame(d["wms"])
         self.transfers.set_frame(d["transfers"])
 
+    def _chart(self, d) -> None:
+        monthly = d["monthly"]
+        end = self.analysis.as_of.to_period("M")
+        hist = pd.Series({pd.Period(str(m), "M"): float(v) for m, v in monthly.items()}, dtype=float)
+        mv = self.analysis.movements
+        first = mv["date"].min().to_period("M") if not mv.empty else end
+        months = pd.period_range(max(end - 17, first), end, freq="M")
+        hist = hist.reindex(months, fill_value=0.0)
+        labels = [m.strftime("%b %y") for m in hist.index]
+        values = [float(v) for v in hist.values]
+        colors = [GOLD] * len(values)
+        for m, v in d.get("forecast", pd.Series(dtype=float)).items():
+            labels.append(pd.Period(str(m), "M").strftime("%b %y"))
+            values.append(float(v))
+            colors.append(MUTED)
+        self.chart.set_data(labels, values, colors)
+
     def export_frames(self):
-        return {"By warehouse": self.wh.frame(), "Movements": self.moves.frame(), "WMS vs ERP": self.wms.frame()}
+        return {"Consumption by month": self.month_year.frame(), "By year": self.by_year.frame(),
+                "Stock by brand": self.brands.frame(), "By warehouse": self.wh.frame(),
+                "Movements": self.moves.frame(), "WMS vs ERP": self.wms.frame()}
 
 
 # ---------------------------------------------------------------------------------
@@ -1145,9 +1245,11 @@ class SettingsPage(Page):
             ("default_service_level", "Default service level (%)", 50, 99.9, 0.5, 1, 100),
             ("review_period_days", "Review period (days)", 0, 90, 1, 0, 1),
             ("overstock_days", "Overstock above (days of cover)", 1, 3650, 10, 0, 1),
+            ("demand_window_days", "Demand rate from the last (days, 0 = all)", 0, 3650, 30, None, 1),
         ])
         group("Movement classes", settings.classes, [
-            ("fast_turnover", "Fast if turnover ≥ (×/year)", 0.5, 100, 0.5, 1, 1),
+            ("fast_min_months", "Fast if used in at least (of last 12 months)", 1, 12, 1, None, 1),
+            ("fast_turnover", "and turnover ≥ (×/year)", 0.5, 100, 0.5, 1, 1),
             ("non_moving_days", "Non-moving after (days without demand)", 1, 3650, 10, None, 1),
             ("dead_days", "Dead after (days without demand)", 1, 3650, 10, None, 1),
             ("xyz_x_cv", "X (steady) if CV ≤", 0.05, 5, 0.05, 2, 1),

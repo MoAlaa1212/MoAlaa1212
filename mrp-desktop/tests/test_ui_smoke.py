@@ -136,12 +136,12 @@ def test_background_import_and_backup(profile, sample_dir, tmp_path, monkeypatch
         if "msg" in shown and win.frames["on_hand"].shape[0]:
             break
     assert "rows imported" in shown["msg"]
-    assert len(win.frames["on_hand"]) == 12
+    assert len(win.frames["on_hand"]) == 13  # RM-1001 in CAI under two brands
     assert list((tmp_path / "backups").glob("workspace-*.db"))
     win.close()
     store.close()
     # Saved on disk: a new connection sees the data.
-    assert len(Store(tmp_path / "workspace.db").load("on_hand")) == 12
+    assert len(Store(tmp_path / "workspace.db").load("on_hand")) == 13
 
 
 def test_database_dialog_needs_server(window):

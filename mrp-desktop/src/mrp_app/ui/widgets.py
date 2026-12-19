@@ -277,6 +277,8 @@ class BarChart(QChartView):
             f = x.labelsFont()
             f.setPointSizeF(7)
             x.setLabelsFont(f)
+        if len(labels) > 14:
+            x.setLabelsAngle(-45)
         chart.addAxis(x, Qt.AlignBottom)
         chart.addAxis(y, Qt.AlignLeft)
         series.attachAxis(x)

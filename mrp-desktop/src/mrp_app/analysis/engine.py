@@ -15,6 +15,7 @@ import pandas as pd
 from mrp_app.analysis.classification import ClassParams, movement_class, xyz_class
 from mrp_app.analysis.consumption import (
     available_dimensions,
+    demand_lines,
     consumption_by,
     consumption_summary,
     monthly_consumption,
@@ -24,6 +25,7 @@ from mrp_app.analysis.forecast import ForecastParams, forecast_items
 from mrp_app.analysis.lead_time import LeadTimeParams, lead_time_stats, planning_lead_times, po_lines
 from mrp_app.analysis.reconcile import ReconcileParams, reconcile, reconcile_summary
 from mrp_app.analysis.reorder import ReorderParams, recommendations, transfer_candidates
+from mrp_app.domain.codes import clean_codes
 
 MOVEMENT_CLASSES = ["FAST", "SLOW", "NON-MOVING", "DEAD", "NO STOCK"]
 
@@ -39,7 +41,23 @@ class Settings:
 
 
 def _frame(df: pd.DataFrame | None, cols: list[str]) -> pd.DataFrame:
-    return df if df is not None and not df.empty else pd.DataFrame(columns=cols)
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    if "item_code" in df.columns:  # data saved before codes were cleaned on import
+        df = df.assign(item_code=clean_codes(df["item_code"]))
+        df = df[df["item_code"].notna()]
+    return df
+
+
+def _first_text(df: pd.DataFrame, col: str) -> pd.Series:
+    """Most common non-empty value of `col` per item."""
+    if df.empty or col not in df.columns:
+        return pd.Series(dtype=object)
+    d = df[["item_code", col]].dropna()
+    d = d[d[col].astype(str).str.strip() != ""]
+    if d.empty:
+        return pd.Series(dtype=object)
+    return d.groupby("item_code")[col].agg(lambda s: s.value_counts().index[0])
 
 
 class Analysis:
@@ -56,13 +74,18 @@ class Analysis:
         self.settings = settings or Settings()
         self.movements = _frame(movements, ["date", "item_code", "warehouse", "quantity", "movement_type"])
         self.on_hand = _frame(on_hand, ["item_code", "warehouse", "quantity"])
-        self.items = _frame(items, ["item_code"])
+        self.items = _frame(items, ["item_code"]).drop_duplicates("item_code", keep="last")
         self.open_orders = _frame(open_orders, ["item_code", "warehouse", "quantity"])
         self.wms_stock = _frame(wms_stock, ["item_code", "warehouse", "quantity"])
         self.purchase_orders = _frame(purchase_orders, ["po_number", "item_code", "order_date"])
         self.as_of = (
             self.movements["date"].max() if not self.movements.empty else pd.Timestamp.today()
         ).normalize()
+        # Planning demand comes from the last `demand_window_days` (a year by default),
+        # or the whole history when it is shorter, so old years don't dilute the rate.
+        window = int(self.settings.reorder.demand_window_days or 0)
+        first = self.movements["date"].min().normalize() if not self.movements.empty else self.as_of
+        self.demand_start = max(first, self.as_of - pd.Timedelta(days=window - 1)) if window > 0 else first
         self._run()
 
     # ------------------------------------------------------------------------------
@@ -76,7 +99,7 @@ class Analysis:
         plan_items = self._planning_items()
         common = dict(
             movements=self.movements, on_hand=self.on_hand, items=plan_items,
-            open_orders=self.open_orders, params=s.reorder,
+            open_orders=self.open_orders, params=s.reorder, start=self.demand_start, end=self.as_of,
         )
         self.forecast_company, self.forecast_monthly = forecast_items(self.movements, "company", s.forecast)
         self.forecast_warehouse, _ = forecast_items(self.movements, "warehouse", s.forecast)
@@ -118,13 +141,21 @@ class Analysis:
         rec = self.rec_company.set_index("item_code")
         cons = self.cons_company.set_index("item_code") if not self.cons_company.empty else pd.DataFrame()
         codes = pd.Index(
-            sorted(set(rec.index) | set(self.items.get("item_code", [])) | set(self.wms_stock.get("item_code", [])))
+            sorted(set(rec.index) | set(self.items.get("item_code", [])) | set(self.wms_stock.get("item_code", []))
+                   | set(self.movements.get("item_code", [])))
         )
         df = pd.DataFrame(index=codes)
         df.index.name = "item_code"
         master = self.items.set_index("item_code") if not self.items.empty else pd.DataFrame()
-        for col in ("description", "category", "uom", "unit_cost", "lead_time_days", "moq"):
+        for col in ("description", "brand", "category", "uom", "unit_cost", "lead_time_days", "moq"):
             df[col] = master[col].reindex(codes) if col in master else np.nan
+        df["in_master"] = codes.isin(master.index)
+        # Name, brand and unit from the stock, WMS or movement files when the master lacks them.
+        for col in ("description", "brand", "uom"):
+            for src in (self.on_hand, self.wms_stock, self.movements):
+                fill = _first_text(src, col)
+                if not fill.empty:
+                    df[col] = df[col].where(df[col].notna(), fill.reindex(codes))
         df["lead_time_days"] = pd.to_numeric(df["lead_time_days"], errors="coerce").astype(float).fillna(
             self.settings.reorder.default_lead_time_days)
         plan = self.lead_plan.set_index("item_code") if not self.lead_plan.empty else pd.DataFrame()
@@ -142,7 +173,8 @@ class Analysis:
         )
         df["main_supplier"] = main_supplier.reindex(codes)
 
-        for col in ("on_hand", "on_order", "avg_daily", "std_daily", "reorder_point", "suggested_qty", "total_qty"):
+        for col in ("on_hand", "on_order", "avg_daily", "std_daily", "safety_stock", "reorder_point",
+                    "suggested_qty", "total_qty"):
             df[col] = rec[col].reindex(codes).fillna(0.0) if col in rec else 0.0
         df["reorder_status"] = rec["status"].reindex(codes).fillna("")
         df["abc"] = rec["abc"].reindex(codes).fillna("C")
@@ -154,7 +186,48 @@ class Analysis:
         last = cons["last_demand_date"].reindex(codes) if "last_demand_date" in cons else pd.Series(pd.NaT, index=codes)
         df["last_demand_date"] = pd.to_datetime(last)
         df["days_since_demand"] = (self.as_of - df["last_demand_date"]).dt.days
-        df["movement_class"] = movement_class(df["on_hand"], df["turnover"], df["days_since_demand"], self.settings.classes)
+
+        # Actual consumption: last 12 months, this year to date and the same days last year.
+        d = demand_lines(self.movements, "company") if not self.movements.empty else pd.DataFrame(
+            columns=["item_code", "date", "demand"])
+        d = d.assign(date=pd.to_datetime(d["date"]), demand=pd.to_numeric(d["demand"]).astype(float))
+        year_ago = self.as_of - pd.DateOffset(years=1)
+        last12 = d[(d["date"] > year_ago) & (d["date"] <= self.as_of + pd.Timedelta(days=1))]
+        df["consumption_12m"] = last12.groupby("item_code")["demand"].sum().reindex(codes).fillna(0.0)
+        df["months_active_12m"] = (
+            last12[last12["demand"] > 0].assign(m=last12["date"].dt.to_period("M"))
+            .groupby("item_code")["m"].nunique().reindex(codes).fillna(0).astype(int)
+        )
+        jan1 = pd.Timestamp(year=self.as_of.year, month=1, day=1)
+        ytd = d[(d["date"] >= jan1) & (d["date"] <= self.as_of + pd.Timedelta(days=1))]
+        prev = d[(d["date"] >= jan1 - pd.DateOffset(years=1)) & (d["date"] <= year_ago + pd.Timedelta(days=1))]
+        df["consumption_ytd"] = ytd.groupby("item_code")["demand"].sum().reindex(codes).fillna(0.0)
+        df["consumption_prev_ytd"] = prev.groupby("item_code")["demand"].sum().reindex(codes).fillna(0.0)
+        df["avg_monthly_12m"] = df["consumption_12m"] / 12
+
+        m = self.movements
+        if not m.empty:
+            last = m.sort_values("date").groupby("item_code").tail(1).set_index("item_code")
+            df["last_movement_date"] = pd.to_datetime(last["date"].reindex(codes))
+            df["last_movement_type"] = last["movement_type"].reindex(codes)
+            df["last_movement_qty"] = last["quantity"].reindex(codes)
+            receipts = m[m["movement_type"] == "receipt"]
+            df["last_receipt_date"] = pd.to_datetime(receipts.groupby("item_code")["date"].max().reindex(codes))
+        else:
+            df["last_movement_date"] = pd.Series(pd.NaT, index=codes, dtype="datetime64[ns]")
+            df["last_receipt_date"] = df["last_movement_date"]
+            df["last_movement_type"], df["last_movement_qty"] = None, np.nan
+        df["days_since_movement"] = (self.as_of - df["last_movement_date"]).dt.days
+
+        planning = rec["forecast_daily"].where(rec["demand_basis"] == "forecast", rec["avg_daily"]) if not rec.empty else pd.Series(dtype=float)
+        df["planning_daily"] = planning.reindex(codes).fillna(0.0).astype(float)
+        df["max_stock"] = df["reorder_point"] + df["planning_daily"] * self.settings.reorder.review_period_days
+        cover_days = (df["on_hand"].astype(float) / df["planning_daily"].replace(0, np.nan)).astype(float)
+        df["stockout_date"] = pd.to_datetime(
+            [self.as_of + pd.Timedelta(days=float(c)) if np.isfinite(c) and c < 3650 else pd.NaT for c in cover_days])
+
+        df["movement_class"] = movement_class(df["on_hand"], df["turnover"], df["days_since_demand"],
+                                              self.settings.classes, df["months_active_12m"])
         df["xyz"] = xyz_class(df["avg_daily"], df["std_daily"], self.settings.classes)
 
         fc = self.forecast_company.set_index("item_code") if not self.forecast_company.empty else pd.DataFrame()
@@ -176,7 +249,7 @@ class Analysis:
         df["wms_gap_qty"] = gaps.groupby("item_code")["difference"].sum().reindex(codes).fillna(0.0) if not gaps.empty else 0.0
 
         order = [
-            "description", "category", "movement_class", "abc", "xyz", "reorder_status",
+            "description", "brand", "category", "in_master", "movement_class", "abc", "xyz", "reorder_status",
             "on_hand", "on_order", "stock_value", "avg_daily", "forecast_next_month", "forecast_next_3_months",
             "trend_pct_month", "forecast_method", "forecast_accuracy", "days_of_cover", "turnover",
             "lead_time_days", "lead_time_source", "measured_lead_days", "p90_lead_days", "on_time_pct",
@@ -184,6 +257,9 @@ class Analysis:
             "days_since_demand", "warehouses", "nearest_expiry", "expired_qty", "at_risk_value",
             "wms_gap_lines", "wms_gap_qty",
             "unit_cost", "uom", "moq", "total_qty",
+            "consumption_12m", "avg_monthly_12m", "months_active_12m", "consumption_ytd", "consumption_prev_ytd",
+            "last_movement_date", "last_movement_type", "last_movement_qty", "days_since_movement",
+            "last_receipt_date", "safety_stock", "planning_daily", "max_stock", "stockout_date",
         ]
         return df[order].reset_index()
 
@@ -239,6 +315,10 @@ class Analysis:
             if not fm.empty else pd.Series(dtype=float)
         )
         return {
+            "brands": self._stock_by_brand(item_code),
+            "by_year": self._consumption_by_year(item_code),
+            "month_year": self._month_year(item_code),
+            "closest_master": self._closest_master(item_code, row),
             "forecast": fseries,
             "profile": row.iloc[0] if not row.empty else None,
             "warehouses": self.rec_warehouse[self.rec_warehouse["item_code"] == item_code],
@@ -252,3 +332,71 @@ class Analysis:
             "wms": self.recon[self.recon["item_code"] == item_code] if not self.recon.empty else self.recon,
             "transfers": self.transfers[self.transfers["item_code"] == item_code],
         }
+
+    # ------------------------------------------------------------------------------
+    def _stock_by_brand(self, item_code: str) -> pd.DataFrame:
+        cols = ["brand", "warehouse", "quantity", "value", "share"]
+        oh = self.on_hand[self.on_hand["item_code"] == item_code]
+        if oh.empty:
+            return pd.DataFrame(columns=cols)
+        oh = oh.assign(brand=oh["brand"].fillna("(no brand)") if "brand" in oh else "(no brand)")
+        out = oh.groupby(["brand", "warehouse"], as_index=False)["quantity"].sum()
+        out = out[out["quantity"] != 0]
+        cost = self._unit_cost().get(item_code, np.nan)
+        out["value"] = out["quantity"] * (cost if cost == cost else 0.0)
+        total = out["quantity"].sum()
+        out["share"] = out["quantity"] / total if total else np.nan
+        return out.sort_values("quantity", ascending=False)[cols].reset_index(drop=True)
+
+    def _item_demand(self, item_code: str) -> pd.DataFrame:
+        if self.movements.empty:
+            return pd.DataFrame(columns=["date", "demand"])
+        d = demand_lines(self.movements[self.movements["item_code"] == item_code], "company")
+        return d[["date", "demand"]]
+
+    def _consumption_by_year(self, item_code: str) -> pd.DataFrame:
+        """Year, quantity, months used, average per month, change vs the year before.
+        The current year is to date, compared with the same days of last year."""
+        cols = ["year", "consumption", "months_active", "avg_per_month", "value", "change_pct"]
+        d = self._item_demand(item_code)
+        if d.empty:
+            return pd.DataFrame(columns=cols)
+        d = d.assign(year=d["date"].dt.year, m=d["date"].dt.month)
+        out = d.groupby("year").agg(consumption=("demand", "sum"),
+                                    months_active=("m", lambda s: s[d.loc[s.index, "demand"] > 0].nunique()))
+        months_in = pd.Series({y: (self.as_of.month if y == self.as_of.year else 12) for y in out.index})
+        first = d["date"].min()
+        months_in.loc[first.year] = min(months_in.loc[first.year], 13 - first.month)
+        out["avg_per_month"] = out["consumption"] / months_in.clip(lower=1)
+        cost = self._unit_cost().get(item_code, np.nan)
+        out["value"] = out["consumption"] * (cost if cost == cost else np.nan)
+        prev = out["consumption"].shift(1)
+        cy = self.as_of.year
+        if cy in out.index and cy - 1 in out.index:  # like for like: same days last year
+            same = d[(d["year"] == cy - 1) & (d["date"] <= self.as_of - pd.DateOffset(years=1))]["demand"].sum()
+            prev.loc[cy] = same
+        out["change_pct"] = (out["consumption"] - prev) / prev.where(prev > 0)
+        return out.reset_index().sort_values("year", ascending=False)[cols].reset_index(drop=True)
+
+    def _month_year(self, item_code: str) -> pd.DataFrame:
+        """Consumption pivot: one row per month (Jan..Dec), one column per year, plus a total row."""
+        d = self._item_demand(item_code)
+        months = [pd.Timestamp(2000, i, 1).strftime("%b") for i in range(1, 13)]
+        if d.empty:
+            return pd.DataFrame({"month": months})
+        p = d.assign(year=d["date"].dt.year.astype(str), mo=d["date"].dt.month).pivot_table(
+            index="mo", columns="year", values="demand", aggfunc="sum", fill_value=0.0)
+        p = p.reindex(range(1, 13), fill_value=0.0)
+        p = p[sorted(p.columns, reverse=True)]
+        p.columns.name = None
+        p.insert(0, "month", months)
+        total = {"month": "Total", **{c: p[c].sum() for c in p.columns if c != "month"}}
+        return pd.concat([p, pd.DataFrame([total])], ignore_index=True)
+
+    def _closest_master(self, item_code: str, row: pd.DataFrame) -> str | None:
+        """For a code missing from the item master, the most similar master code."""
+        if self.items.empty or row.empty or bool(row["in_master"].iloc[0]):
+            return None
+        import difflib
+        hit = difflib.get_close_matches(item_code, self.items["item_code"].astype(str).tolist(), n=1, cutoff=0.75)
+        return hit[0] if hit else None

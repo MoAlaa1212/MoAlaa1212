@@ -47,6 +47,18 @@ for key, _, _ in NAV:
         win.open_item("RM-1001")
     app.processEvents()
     win.grab().save(str(out / f"{key}{SUFFIX}.png"))
+    if key == "item360":  # lower half: consumption by month / year, stock by brand
+        from PySide6.QtWidgets import QScrollArea
+
+        page = win.pages["item360"]
+        area = page.findChild(QScrollArea)
+        area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+        for i, name in ((0, "item360_months"), (2, "item360_brands")):
+            page.tabs.setCurrentIndex(i)
+            app.processEvents()
+            win.grab().save(str(out / f"{name}{SUFFIX}.png"))
+        page.tabs.setCurrentIndex(0)
+        area.verticalScrollBar().setValue(0)
     if key == "consumption":
         page = win.pages["consumption"]
         page.tabs.setCurrentIndex(1)

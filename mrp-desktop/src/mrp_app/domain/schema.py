@@ -45,6 +45,7 @@ ITEMS = TableSpec(
     required=("item_code",),
     optional=(
         "description",
+        "brand",
         "uom",
         "category",
         "unit_cost",
@@ -63,7 +64,7 @@ MOVEMENTS = TableSpec(
     # The rest link a movement to its purchase order, batch and who used it; they feed
     # lead time, expiry (FEFO) and cost-center analysis when the export has them.
     optional=(
-        "reference", "qty_in", "qty_out",
+        "reference", "qty_in", "qty_out", "description", "brand",
         "po_number", "supplier", "lot", "production_date", "expiry_date",
         "cost_center", "department", "work_order", "sales_order", "customer",
     ),
@@ -74,12 +75,12 @@ MOVEMENT_DETAIL_COLUMNS = (
 )
 STORED_MOVEMENT_COLUMNS = (
     "date", "item_code", "warehouse", "quantity", "movement_type", "reference",
-) + MOVEMENT_DETAIL_COLUMNS
+) + MOVEMENT_DETAIL_COLUMNS + ("description", "brand")
 
 ON_HAND = TableSpec(
     "on_hand",
     required=("item_code", "warehouse", "quantity"),
-    optional=("snapshot_date",),
+    optional=("snapshot_date", "brand", "description", "uom"),
 )
 
 OPEN_ORDERS = TableSpec(
@@ -101,7 +102,7 @@ PURCHASE_ORDERS = TableSpec(
 WMS_STOCK = TableSpec(
     "wms_stock",
     required=("item_code", "warehouse", "quantity"),
-    optional=("location", "lot", "uom", "snapshot_date", "expiry_date"),
+    optional=("location", "lot", "uom", "snapshot_date", "expiry_date", "brand", "description"),
 )
 
 TABLES: dict[str, TableSpec] = {

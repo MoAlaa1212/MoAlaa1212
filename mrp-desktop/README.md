@@ -15,9 +15,14 @@ gold emblem in the sidebar, window and `.exe` icon.
 ## What it does
 
 Every module is linked by item. Double-click an item anywhere, or search it with
-Ctrl+F, to open **Item 360**: its stock, value, demand, lead time, movement class,
-ABC/XYZ, replenishment status, per-warehouse picture, movements, open POs, transfers
-and WMS gaps on one page.
+Ctrl+F, to open **Item 360**: current stock with its split by brand and warehouse,
+value, consumption for the last 12 months and this year against last year, the last
+movement and last receipt, Fast / Slow / Dead class, reorder point with safety stock
+and min / max, forecast, days of cover and run-out date, lead time and main supplier,
+turnover, replenishment status and WMS gaps. Tabs below show consumption by month
+(one column per year) and by year, stock by brand, movements, POs, batches and transfers.
+An item missing from the item master still shows its name and brand from the stock or
+movement files, with the closest code in the master.
 
 | Page | What you get |
 |---|---|
@@ -48,8 +53,11 @@ Details:
   suggested order quantity (respecting MOQ and order multiples), days of cover, ABC
   class, and a status of REORDER / WATCH / OVERSTOCK / DEAD / OK.
 - **Transfer before buying**: flags items short in one warehouse while another holds excess.
-- **Movement classes**: FAST (turnover ≥ 6×/year), SLOW, NON-MOVING (no demand for 90
-  days), DEAD (no demand for 180 days), and XYZ demand variability. All thresholds are
+- **Movement classes**: FAST (used in at least 4 of the last 12 months and, with stock,
+  turnover ≥ 6×/year), SLOW, NON-MOVING (no demand for 90 days), DEAD (no demand for
+  180 days), and XYZ demand variability. Planning uses the last 12 months' consumption
+  (editable), so old years don't dilute the rate. Item codes are cleaned the same way in
+  every file (spaces, `[code] name`, `1234.0`, Arabic digits, letter case). All thresholds are
   editable on Settings.
 - **WMS vs ERP**: WMS site codes are translated with `warehouse_aliases` in the mapping
   profile, bins and lots are summed per item and warehouse, and a tolerance (units or %)

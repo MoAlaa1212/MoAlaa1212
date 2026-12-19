@@ -1,5 +1,5 @@
 ; Windows installer for ReThinking MRP (Inno Setup 6).
-; Build: iscc /DAppVersion=0.5.1 packaging\installer.iss   (after packaging\build_exe.py)
+; Build: iscc /DAppVersion=0.6.0 packaging\installer.iss   (after packaging\build_exe.py)
 ; Output: dist\MRP-Setup.exe
 ;
 ; Installs for the current user (no admin rights needed) into
@@ -8,7 +8,7 @@
 ; %LOCALAPPDATA%\MRP, so uninstalling or updating keeps your data.
 
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.6.0"
 #endif
 
 [Setup]

@@ -265,10 +265,43 @@ AR: dict[str, str] = {
     "Clear everything: all imported data and the import history?": "مسح كل شيء: كل البيانات المستوردة وسجل الاستيراد؟",
     "No master": "ليس بالبيانات", "No ERP": "ليس في ERP", "No WMS": "ليس في WMS", "UoM ": "الوحدة",
     "Qty": "الكمية", "Match": "مطابق", "No Stock": "لا مخزون", "Non-moving": "راكد",
+    "Current stock": "المخزون الحالي", "Consumption, last 12 months": "الاستهلاك، آخر 12 شهر",
+    "Last movement": "آخر حركة", "Reorder point": "نقطة إعادة الطلب", "Turnover": "معدل الدوران",
+    "Consumption by month": "الاستهلاك الشهري", "By year": "حسب السنة", "Stock by brand": "المخزون حسب البراند",
+    "Monthly consumption, last 18 months (gold) and forecast (grey)":
+        "الاستهلاك الشهري، آخر 18 شهر (ذهبي) والتنبؤ (رمادي)",
+    "One item across every module: stock, consumption, classes, planning, suppliers and WMS.":
+        "صنف واحد عبر كل الوحدات: المخزون والاستهلاك والفئات والتخطيط والموردين و WMS.",
+    "Not in the item master": "غير موجود في بيانات الأصناف",
+    "name taken from the stock or movement files": "الاسم مأخوذ من ملفات المخزون أو الحركات",
+    "closest code in the master": "أقرب كود في بيانات الأصناف", "(no name)": "(بدون اسم)",
+    "from last 12 months' average": "من متوسط آخر 12 شهر", "no stock": "لا مخزون", "no demand": "لا طلب",
+    "Brand": "البراند", "Year": "السنة", "Month": "الشهر", "Consumption": "الاستهلاك", "Months used": "أشهر الاستخدام",
+    "Avg / month": "المتوسط / شهر", "vs year before": "مقارنة بالسنة السابقة", "Share": "النسبة",
+    "Total": "الإجمالي", "Max stock": "الحد الأقصى", "Runs out on": "ينفد في",
+    "Demand rate from the last (days, 0 = all)": "معدل الطلب من آخر (يوم، 0 = الكل)",
+    "Fast if used in at least (of last 12 months)": "سريع إذا استُخدم في (من آخر 12 شهر) على الأقل",
+    "and turnover ≥ (×/year)": "ومعدل الدوران ≥ (مرة/سنة)",
+    "Receipt": "استلام", "Issue": "صرف", "Transfer In": "تحويل وارد", "Transfer Out": "تحويل صادر",
+    "Adjustment": "تسوية", "Return": "مرتجع", "latest": "الأحدث",
 }
 
 # Notes with numbers. Groups that aren't numbers are translated too.
 PATTERNS = [(re.compile(p), t) for p, t in [
+    (r"on order (.+) · (\d+) warehouse\(s\) · (\d+) brand\(s\)", "تحت الطلب {0} · {1} مخزن · {2} براند"),
+    (r"avg (.+)/month", "المتوسط {0}/شهر"),
+    (r"(\d{4}) to date (.+) \((.+) vs last year\)", "{0} حتى الآن {1} ({2} مقارنة بالعام الماضي)"),
+    (r"(\d{4}) to date (.+)", "{0} حتى الآن {1}"),
+    (r"(\d+) days ago", "منذ {0} يوم"),
+    (r"last receipt (.+)", "آخر استلام {0}"),
+    (r"used in (\d+) of last 12 months", "مستخدم في {0} من آخر 12 شهر"),
+    (r"safety stock (.+)", "مخزون الأمان {0}"),
+    (r"min (.+) / max (.+)", "الحد الأدنى {0} / الأقصى {1}"),
+    (r"next 3 months (.+)", "الأشهر الثلاثة القادمة {0}"),
+    (r"accuracy (.+)", "الدقة {0}"),
+    (r"runs out ≈ (.+)", "ينفد ≈ {0}"),
+    (r"demand (.+)/day used for planning", "الطلب {0}/يوم للتخطيط"),
+    (r"(Receipt|Issue|Transfer In|Transfer Out|Adjustment|Return) (.+)", "{0} {1}"),
     (r"on order (.+) · (\d+) warehouse\(s\)", "تحت الطلب {0} · {1} مخزن"),
     (r"unit cost (.+)", "تكلفة الوحدة {0}"),
     (r"monthly ≈ (.+) · turnover (.+)×/yr", "شهرياً ≈ {0} · الدوران {1} مرة/سنة"),
@@ -302,6 +335,8 @@ PATTERNS = [(re.compile(p), t) for p, t in [
     (r"data up to (.+)", "البيانات حتى {0}"),
     (r"workspace (.+)", "مساحة العمل {0}"),
     (r"Top 10 (.+) by consumption (value|quantity)", "أعلى 10 حسب {1} الاستهلاك"),
+    (r"(.+) / month", "{0} / شهر"),
+    (r"([-+0-9.,]+)×/yr", "{0} مرة/سنة"),
 ]]
 AR.setdefault("value", "قيمة")
 AR.setdefault("quantity", "كمية")

@@ -29,8 +29,13 @@ HEADER_OVERRIDES = {
     "forecast_next_month": "Forecast next month", "forecast_next_3_months": "Forecast 3 months",
     "on_time_pct": "On time", "p90_lead_days": "P90 lead days", "po_lines": "PO lines",
     "po_receipts": "PO receipts", "po_number": "PO number", "fefo_rank": "FEFO order",
+    "change_pct": "vs year before", "months_active": "Months used", "avg_per_month": "Avg / month",
+    "consumption_12m": "Consumption 12 months", "avg_monthly_12m": "Avg / month (12 m)",
+    "months_active_12m": "Months used (12 m)", "consumption_ytd": "Consumption YTD",
+    "consumption_prev_ytd": "Same period last year", "max_stock": "Max stock",
+    "stockout_date": "Runs out on", "planning_daily": "Planning demand / day", "in_master": "In item master",
 }
-PERCENT_COLUMNS = {"difference_pct", "trend_pct_month"}
+PERCENT_COLUMNS = {"difference_pct", "trend_pct_month", "change_pct"}
 SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate", "share", "share_of_group"}
 BOLD = QFont()
 BOLD.setBold(True)

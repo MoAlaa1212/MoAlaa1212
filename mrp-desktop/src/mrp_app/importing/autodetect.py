@@ -58,6 +58,7 @@ SYNONYMS: dict[str, list[str]] = {
     "order_multiple": ["order multiple", "order multiple qty", "pack size", "rounding", "مضاعف الطلب"],
     "service_level": ["service level", "مستوى الخدمة"],
     "uom": ["uom", "unit", "unit of measure", "base unit of measure", "unit code", "الوحدة", "وحدة القياس"],
+    "brand": ["brand", "brand name", "make", "manufacturer", "maker", "البراند", "الماركة", "العلامة التجارية", "الشركة المصنعة"],
     "category": ["category", "item category", "group", "item group", "product group", "family", "الفئة", "المجموعة", "التصنيف"],
     "snapshot_date": ["as of", "as of date", "snapshot date", "stock date", "count date", "date"],
     "due_date": ["expected receipt date", "due date", "delivery date", "promised date", "expected date", "expected arrival",

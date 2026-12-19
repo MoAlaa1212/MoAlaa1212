@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mrp-app"
-version = "0.5.1"
+version = "0.6.0"
 description = "Windows desktop MRP and inventory analysis that sits next to your ERP"
 requires-python = ">=3.11"
 dependencies = [

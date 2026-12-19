@@ -106,10 +106,13 @@ Item-level lead time, service level, MOQ and order multiple come from the item m
 the Settings tab holds the defaults for items that don't have them.
 
 **Movement class** (company-wide per item, first rule that applies)
-- DEAD: stock on hand, no demand for 180+ days (or none in the data)
+- NO STOCK: no stock and never any demand.
+- DEAD: no demand for 180+ days (with or without stock; stock with no demand ever too)
 - NON-MOVING: stock on hand, no demand for 90+ days
-- FAST: annual turnover (annual demand ÷ stock on hand) ≥ 6
-- SLOW: everything else with demand. NO STOCK: no stock and no demand.
+- FAST: demand in at least 4 of the last 12 months and, when there is stock, annual
+  turnover (annual demand ÷ stock on hand) ≥ 6. No stock never makes an item FAST.
+- SLOW: everything else with demand.
+- Demand rate for planning: last `demand_window_days` (365) ending at the newest movement.
 - XYZ: coefficient of variation of weekly demand, X ≤ 0.5, Y ≤ 1.0, Z above.
 
 **WMS vs ERP reconciliation**

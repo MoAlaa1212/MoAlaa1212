@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from mrp_app.domain.codes import clean_codes
 from mrp_app.domain.schema import DATE_COLUMNS as SCHEMA_DATE_COLUMNS
 from mrp_app.domain.schema import TABLES, MovementType
 from mrp_app.importing.autodetect import (
@@ -382,6 +383,9 @@ def import_file(
             df[col] = (df[col].astype("string").str.strip().str.replace(r"^(\d+)\.0$", r"\1", regex=True)
                        .replace("", pd.NA).astype(object))
             df[col] = df[col].where(df[col].notna(), None)
+
+    if "item_code" in df.columns:
+        df["item_code"] = clean_codes(df["item_code"])
 
     in_out = "qty_in" in df.columns or "qty_out" in df.columns
     if in_out:
