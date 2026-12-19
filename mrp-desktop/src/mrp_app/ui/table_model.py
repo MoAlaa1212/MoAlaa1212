@@ -8,35 +8,45 @@ import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QFont
 
-from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS
+from mrp_app.i18n import tr
+from mrp_app.ui.style import CLASS_COLORS, GAP_COLORS, GOLD, MUTED, ROW_ALERT, STATUS_COLORS
 
-STATUS_COLORS = {
-    "REORDER": "#c50f1f",
-    "WATCH": "#986f0b",
-    "OVERSTOCK": "#0f6cbd",
-    "DEAD": "#a4262c",
-    "OK": "#107c10",
-}
 BADGE_COLUMNS = {
     "status": STATUS_COLORS,
     "reorder_status": STATUS_COLORS,
+    "expiry_status": STATUS_COLORS,
+    "issue": STATUS_COLORS,
     "movement_class": CLASS_COLORS,
     "gap_type": GAP_COLORS,
-    "abc": {"A": "#0f6cbd", "B": "#5c2e91", "C": "#616161"},
+    "abc": {"A": GOLD, "B": "#B39DDB", "C": MUTED},
 }
-ROW_TINT = {"REORDER": QColor("#fdf3f4")}
+ROW_TINT = {"REORDER": QColor(ROW_ALERT)}
 HEADER_OVERRIDES = {
     "abc": "ABC", "xyz": "XYZ", "uom": "UoM", "moq": "MOQ", "erp_qty": "ERP qty",
     "wms_qty": "WMS qty", "wms_gap_lines": "WMS gaps", "wms_gap_qty": "WMS gap qty",
     "wms_locations": "WMS bins", "difference_pct": "Difference %",
+    "trend_pct_month": "Trend / month", "forecast_accuracy": "Forecast accuracy",
+    "forecast_next_month": "Forecast next month", "forecast_next_3_months": "Forecast 3 months",
+    "on_time_pct": "On time", "p90_lead_days": "P90 lead days", "po_lines": "PO lines",
+    "po_receipts": "PO receipts", "po_number": "PO number", "fefo_rank": "FEFO order",
+    "change_pct": "vs year before", "months_active": "Months used", "avg_per_month": "Avg / month",
+    "consumption_12m": "Consumption 12 months", "avg_monthly_12m": "Avg / month (12 m)",
+    "months_active_12m": "Months used (12 m)", "consumption_ytd": "Consumption YTD",
+    "consumption_prev_ytd": "Same period last year", "max_stock": "Max stock",
+    "stockout_date": "Runs out on", "planning_daily": "Planning demand / day", "in_master": "In item master",
 }
-PERCENT_COLUMNS = {"difference_pct"}
+PERCENT_COLUMNS = {"difference_pct", "trend_pct_month", "change_pct"}
+SHARE_COLUMNS = {"accuracy", "forecast_accuracy", "on_time_pct", "fill_rate", "share", "share_of_group"}
 BOLD = QFont()
 BOLD.setBold(True)
 
 
+# Columns whose values are codes the app writes (statuses, methods): shown translated.
+TRANSLATED_VALUES = {"table_name", "method", "forecast_method", "lead_time_source", "demand_basis", "movement_class"}
+
+
 def header_label(name: str) -> str:
-    return HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize())
+    return tr(HEADER_OVERRIDES.get(name, name.replace("_", " ").capitalize()))
 
 
 class DataFrameModel(QAbstractTableModel):
@@ -66,6 +76,8 @@ class DataFrameModel(QAbstractTableModel):
         col = self._df.columns[index.column()]
         value = self._df.iat[index.row(), index.column()]
         if role == Qt.DisplayRole:
+            if isinstance(value, str) and (col in BADGE_COLUMNS or col in TRANSLATED_VALUES):
+                return tr(value)
             return self._format(value, col)
         if role == Qt.UserRole:  # raw value, used for sorting
             if isinstance(value, pd.Timestamp):
@@ -102,6 +114,8 @@ class DataFrameModel(QAbstractTableModel):
                 return "∞"
             if col in PERCENT_COLUMNS:
                 return f"{value:+.1%}"
+            if col in SHARE_COLUMNS:
+                return f"{value:.0%}"
             if value == int(value) or abs(value) >= 100:
                 return f"{value:,.0f}"
             return f"{value:,.2f}"

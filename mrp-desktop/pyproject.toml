@@ -4,13 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mrp-app"
-version = "0.2.0"
+version = "0.6.0"
 description = "Windows desktop MRP and inventory analysis that sits next to your ERP"
 requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.2",
     "openpyxl>=3.1",
+    "xlrd>=2.0",
     "PySide6>=6.7",
+    "SQLAlchemy>=2.0",
+    "pyodbc>=5.1",  # shared SQL Server workspace (optional at runtime)
 ]
 
 [project.optional-dependencies]
@@ -21,6 +24,9 @@ mrp-app = "mrp_app.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"mrp_app.ui" = ["assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

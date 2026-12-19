@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrp_app.ui.style import ACCENT
+from mrp_app.i18n import tr
+from mrp_app.ui.style import ACCENT, BORDER, GOLD, IVORY, MUTED
 from mrp_app.ui.table_model import DataFrameModel, header_label
 
 
@@ -37,9 +38,12 @@ def page_header(title: str, subtitle: str) -> QWidget:
     lay = QVBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 6)
     lay.setSpacing(2)
-    t = QLabel(title)
+    eyebrow = QLabel(tr("RETHINKING  ·  MRP ANALYZER"))
+    eyebrow.setObjectName("PageEyebrow")
+    lay.addWidget(eyebrow)
+    t = QLabel(tr(title))
     t.setObjectName("PageTitle")
-    s = QLabel(subtitle)
+    s = QLabel(tr(subtitle))
     s.setObjectName("PageSubtitle")
     s.setWordWrap(True)
     lay.addWidget(t)
@@ -48,7 +52,7 @@ def page_header(title: str, subtitle: str) -> QWidget:
 
 
 def section_title(text: str) -> QLabel:
-    lbl = QLabel(text)
+    lbl = QLabel(tr(text))
     lbl.setObjectName("SectionTitle")
     return lbl
 
@@ -66,8 +70,8 @@ class KpiCard(Card):
 
     def __init__(self, title: str, accent: str = ACCENT, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"#Card {{ border-left: 4px solid {accent}; }}")
-        self.title = QLabel(title)
+        self.setStyleSheet(f"#Card {{ border-left: 3px solid {accent}; }}")
+        self.title = QLabel(tr(title).upper())
         self.title.setObjectName("CardTitle")
         self.value = QLabel("–")
         self.value.setObjectName("CardValue")
@@ -79,8 +83,8 @@ class KpiCard(Card):
         self.setMinimumWidth(170)
 
     def set(self, value: str, note: str = "") -> None:
-        self.value.setText(value)
-        self.note.setText(note)
+        self.value.setText(tr(value))
+        self.note.setText(tr(note))
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         self.clicked.emit()
@@ -98,7 +102,8 @@ class _Filter(QSortFilterProxyModel):
     def filterAcceptsRow(self, row, parent):  # noqa: N802
         model = self.sourceModel()
         for col, wanted in self.exact.items():
-            if wanted and str(model.index(row, col, parent).data(Qt.DisplayRole)) != wanted:
+            # Compare raw values: the shown text may be translated.
+            if wanted and str(model.index(row, col, parent).data(Qt.UserRole)) != wanted:
                 return False
         if not self.text:
             return True
@@ -141,7 +146,7 @@ class DataTable(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search…")
+        self.search.setPlaceholderText(tr("Search…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._text_changed)
         self.search.setMaximumWidth(320)
@@ -167,10 +172,10 @@ class DataTable(QWidget):
             current = box.currentData()
             box.blockSignals(True)
             box.clear()
-            box.addItem(f"{header_label(name)}: all", "")
+            box.addItem(tr(f"{header_label(name)}: all"), "")
             if name in df.columns:
                 for v in [v for v in df[name].dropna().unique() if str(v)]:
-                    box.addItem(str(v), str(v))
+                    box.addItem(tr(str(v)), str(v))
             idx = box.findData(current)
             box.setCurrentIndex(idx if idx >= 0 else 0)
             box.blockSignals(False)
@@ -207,7 +212,7 @@ class DataTable(QWidget):
         self._update_count()
 
     def _update_count(self) -> None:
-        self.count.setText(f"{self.proxy.rowCount():,} of {self.model.rowCount():,} rows")
+        self.count.setText(tr(f"{self.proxy.rowCount():,} of {self.model.rowCount():,} rows"))
 
     def _activated(self, index) -> None:
         df = self.model.frame()
@@ -263,7 +268,17 @@ class BarChart(QChartView):
         y.setRange(0, max(list(values) + [1]) * 1.1)
         y.applyNiceNumbers()
         y.setLabelFormat("%.0f")
-        y.setGridLineColor(QColor("#eeeeee"))
+        for axis in (x, y):
+            axis.setLabelsColor(QColor(MUTED))
+            axis.setLinePenColor(QColor(BORDER))
+            axis.setGridLineColor(QColor(BORDER))
+        x.setGridLineVisible(False)
+        if len(labels) > 8:  # many months: smaller, slanted labels so none are cut to "..."
+            f = x.labelsFont()
+            f.setPointSizeF(7)
+            x.setLabelsFont(f)
+        if len(labels) > 14:
+            x.setLabelsAngle(-45)
         chart.addAxis(x, Qt.AlignBottom)
         chart.addAxis(y, Qt.AlignLeft)
         series.attachAxis(x)

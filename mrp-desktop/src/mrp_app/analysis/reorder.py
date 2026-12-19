@@ -2,7 +2,8 @@
 
 For each item (per warehouse, or company-wide):
 
-    safety_stock   = z(service_level) * std_daily * sqrt(lead_time_days)
+    safety_stock   = z(service_level) * sqrt(L * std_daily^2 + avg_daily^2 * std_lead^2)
+                     (std_lead: spread of measured supplier lead time, 0 if unknown)
     reorder_point  = avg_daily * lead_time_days + safety_stock
     available      = on_hand + on_order
     target_stock   = reorder_point + avg_daily * review_period_days
@@ -34,6 +35,8 @@ class ReorderParams:
     overstock_days: float = 180.0
     abc_a_share: float = 0.80
     abc_b_share: float = 0.95
+    use_forecast: bool = True  # plan on forecast demand instead of the historical average
+    demand_window_days: int = 365  # history used for the demand rate (0 = all of it)
 
 
 def z_value(service_level: float) -> float:
@@ -73,7 +76,11 @@ def recommendations(
     params: ReorderParams | None = None,
     start=None,
     end=None,
+    forecast: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
+    """`forecast` (from analysis.forecast.forecast_items) supplies forward-looking daily
+    demand; when given and params.use_forecast is on, it replaces the historical average
+    for reorder point, order quantity and cover. Variability still comes from history."""
     params = params or ReorderParams()
     keys = keys_for(level)
 
@@ -88,34 +95,47 @@ def recommendations(
     for col in ("total_qty", "avg_daily", "std_daily", "on_hand", "on_order"):
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-    item_cols = ["item_code", "description", "unit_cost", "lead_time_days", "moq", "order_multiple", "service_level"]
+    item_cols = ["item_code", "description", "unit_cost", "lead_time_days", "lead_time_std", "moq",
+                 "order_multiple", "service_level"]
     if items is not None and not items.empty:
         df = df.merge(items[[c for c in item_cols if c in items.columns]], on="item_code", how="left")
     for col in item_cols[1:]:
         if col not in df.columns:
             df[col] = np.nan
 
+    df["forecast_daily"] = np.nan
+    if forecast is not None and not forecast.empty and params.use_forecast:
+        fc = forecast[keys + ["forecast_daily", "method"]]
+        fc = fc[fc["method"].isin(["TREND", "SEASONAL", "AVERAGE"])]
+        df = df.drop(columns="forecast_daily").merge(fc.drop(columns="method"), on=keys, how="left")
+    use_fc = df["forecast_daily"].notna() & (df["avg_daily"] > 0)
+    d = df["forecast_daily"].where(use_fc, df["avg_daily"]).fillna(0.0)
+    df["planning_daily"] = d
+    df["demand_basis"] = np.where(use_fc, "forecast", np.where(df["avg_daily"] > 0, "history", ""))
+
     lead = df["lead_time_days"].fillna(params.default_lead_time_days)
     service = df["service_level"].fillna(params.default_service_level)
     z = service.map(z_value)
 
-    df["safety_stock"] = z * df["std_daily"] * np.sqrt(lead)
-    df["reorder_point"] = df["avg_daily"] * lead + df["safety_stock"]
+    lead_std = df["lead_time_std"].fillna(0.0)
+    df["lead_time_days"] = lead
+    df["safety_stock"] = z * np.sqrt(lead * df["std_daily"] ** 2 + d ** 2 * lead_std ** 2)
+    df["reorder_point"] = d * lead + df["safety_stock"]
     df["available"] = df["on_hand"] + df["on_order"]
-    df["days_of_cover"] = np.where(df["avg_daily"] > 0, df["on_hand"] / df["avg_daily"].replace(0, np.nan), np.inf)
-    target = df["reorder_point"] + df["avg_daily"] * params.review_period_days
+    df["days_of_cover"] = np.where(d > 0, df["on_hand"] / d.replace(0, np.nan), np.inf)
+    target = df["reorder_point"] + d * params.review_period_days
     raw_qty = np.where(df["available"] <= df["reorder_point"], target - df["available"], 0.0)
     df["suggested_qty"] = [
         _round_order(q, m, mult) if a > 0 else 0.0
-        for q, m, mult, a in zip(raw_qty, df["moq"].fillna(0), df["order_multiple"].fillna(0), df["avg_daily"])
+        for q, m, mult, a in zip(raw_qty, df["moq"].fillna(0), df["order_multiple"].fillna(0), d)
     ]
 
-    watch_level = df["reorder_point"] + df["avg_daily"] * params.review_period_days
+    watch_level = df["reorder_point"] + d * params.review_period_days
     conditions = [
-        (df["avg_daily"] <= 0) & (df["on_hand"] > 0),
-        (df["avg_daily"] > 0) & (df["available"] <= df["reorder_point"]),
-        (df["avg_daily"] > 0) & (df["available"] <= watch_level),
-        (df["avg_daily"] > 0) & (df["days_of_cover"] > params.overstock_days),
+        (d <= 0) & (df["on_hand"] > 0),
+        (d > 0) & (df["available"] <= df["reorder_point"]),
+        (d > 0) & (df["available"] <= watch_level),
+        (d > 0) & (df["days_of_cover"] > params.overstock_days),
     ]
     df["status"] = np.select(conditions, ["DEAD", "REORDER", "WATCH", "OVERSTOCK"], default="OK")
 
@@ -131,8 +151,8 @@ def recommendations(
     )
     cols = keys + [
         "description", "status", "abc", "on_hand", "on_order", "available",
-        "avg_daily", "std_daily", "days_of_cover", "safety_stock", "reorder_point",
-        "suggested_qty", "total_qty", "consumption_value",
+        "avg_daily", "forecast_daily", "demand_basis", "std_daily", "days_of_cover", "lead_time_days", "safety_stock",
+        "reorder_point", "suggested_qty", "total_qty", "consumption_value",
     ]
     return df[cols].reset_index(drop=True)
 
