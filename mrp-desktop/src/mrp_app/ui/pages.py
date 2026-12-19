@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QDoubleSpinBox,
     QFormLayout,
     QGridLayout,
@@ -45,6 +46,21 @@ GAP_LABELS = {
     "MISSING_IN_ERP": "Missing in ERP",
     "NOT_IN_MASTER": "Not in item master",
 }
+
+
+def item_label(code, desc, brand=None) -> str:
+    """"CODE  ·  Name  ·  Brand" for pickers and search."""
+    parts = [str(code)] + [x.strip() for x in (desc, brand) if isinstance(x, str) and x.strip()]
+    return "  ·  ".join(parts)
+
+
+def contains_completer(combo: QComboBox) -> None:
+    """Typing any part of the code, name or brand lists matching items."""
+    c = QCompleter(combo.model(), combo)
+    c.setCaseSensitivity(Qt.CaseInsensitive)
+    c.setFilterMode(Qt.MatchContains)
+    c.setCompletionMode(QCompleter.PopupCompletion)
+    combo.setCompleter(c)
 
 
 class Page(QWidget):
@@ -180,7 +196,7 @@ class ItemsPage(Page):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.items = self.table(("movement_class", "abc", "xyz", "reorder_status", "category"))
+        self.items = self.table(("movement_class", "abc", "xyz", "reorder_status", "category", "brand"))
         self.lay.addWidget(self.items, 1)
 
     def update_analysis(self, a):
@@ -206,8 +222,11 @@ class Item360Page(Page):
         self.picker = QComboBox()
         self.picker.setEditable(True)
         self.picker.setInsertPolicy(QComboBox.NoInsert)
-        self.picker.setMinimumWidth(420)
+        self.picker.setMinimumWidth(520)
+        self.picker.lineEdit().setPlaceholderText("Type a code, name or brand")
+        contains_completer(self.picker)
         self.picker.activated.connect(lambda _i: self.show_item(self.picker.currentData()))
+        self.picker.completer().activated[str].connect(self._picked)
         top.addWidget(QLabel("Item:"))
         top.addWidget(self.picker)
         top.addStretch()
@@ -289,13 +308,18 @@ class Item360Page(Page):
         p = a.item_profile
         self.picker.blockSignals(True)
         self.picker.clear()
-        for code, desc in zip(p["item_code"], p["description"].astype(object).fillna("")):
-            self.picker.addItem(f"{code}  ·  {desc}" if desc else code, code)
+        for code, desc, brand in zip(p["item_code"], p["description"], p["brands"]):
+            self.picker.addItem(item_label(code, desc, brand), code)
         self.picker.blockSignals(False)
         if self.current not in set(p["item_code"]):
             self.current = p["item_code"].iloc[0] if len(p) else None
         if self.current:
             self.show_item(self.current)
+
+    def _picked(self, label: str) -> None:
+        i = self.picker.findText(label)
+        if i >= 0:
+            self.show_item(self.picker.itemData(i))
 
     @staticmethod
     def _num(v) -> float | None:

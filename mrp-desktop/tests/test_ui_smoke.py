@@ -7,6 +7,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from mrp_app.importing.importer import import_file  # noqa: E402
@@ -202,3 +203,15 @@ def test_data_page_delete_selected_import(window, monkeypatch):
     assert window.pages["wms"].table_.model.rowCount() == 0
     window.clear_data("")
     assert sum(window.store.counts().values()) == 0
+
+
+def test_search_by_name_or_brand_and_item_360_shows_both(window):
+    window.search.setText("arcelor steel")  # brand + part of the name, any case
+    window._search_submit()
+    page = window.pages["item360"]
+    assert page.current == "RM-1001"
+    assert "Steel sheet 2mm" in page.name.text() and "ArcelorMittal" in page.name.text()
+    assert "Ezz Steel" in page.picker.currentText()
+    assert page.picker.completer().filterMode() == Qt.MatchContains
+    rec = window.analysis.rec_warehouse
+    assert {"description", "brand"} <= set(rec.columns) and list(rec.columns).index("brand") <= 4

@@ -223,7 +223,7 @@ class MainWindow(QMainWindow):
         top.setContentsMargins(28, 0, 28, 0)
         top.addStretch()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Find item by code or description  (Ctrl+F)")
+        self.search.setPlaceholderText("Find item by code, name or brand  (Ctrl+F)")
         self.search.setMinimumWidth(380)
         self.search.returnPressed.connect(self._search_submit)
         top.addWidget(self.search)
@@ -307,8 +307,10 @@ class MainWindow(QMainWindow):
         p = self.analysis.item_profile
         exact = p[p["item_code"].str.upper() == code.upper()]
         if exact.empty:
-            hits = p[p["item_code"].str.contains(text, case=False, regex=False)
-                     | p["description"].fillna("").astype(str).str.contains(text, case=False, regex=False)]
+            words = text.split()  # every word must appear in the code, name or brand
+            hay = (p["item_code"].astype(str) + " " + p["description"].fillna("").astype(str) + " "
+                   + p["brands"].fillna("").astype(str))
+            hits = p[[all(w.lower() in h.lower() for w in words) for h in hay]]
             if hits.empty:
                 self.statusBar().showMessage(f"No item matches “{text}”", 4000)
                 return
@@ -541,7 +543,7 @@ class MainWindow(QMainWindow):
             if key != "data":
                 page.update_analysis(self.analysis)
         p = self.analysis.item_profile
-        names = [f"{c}  ·  {d}" if isinstance(d, str) else c for c, d in zip(p["item_code"], p["description"])]
+        names = [P.item_label(c, d, b) for c, d, b in zip(p["item_code"], p["description"], p["brands"])]
         completer = QCompleter(names, self)
         completer.setCaseSensitivity(Qt.CaseInsensitive)
         completer.setFilterMode(Qt.MatchContains)

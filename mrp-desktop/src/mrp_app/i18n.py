@@ -276,13 +276,15 @@ AR: dict[str, str] = {
     "name taken from the stock or movement files": "الاسم مأخوذ من ملفات المخزون أو الحركات",
     "closest code in the master": "أقرب كود في بيانات الأصناف", "(no name)": "(بدون اسم)",
     "from last 12 months' average": "من متوسط آخر 12 شهر", "no stock": "لا مخزون", "no demand": "لا طلب",
-    "Brand": "البراند", "Year": "السنة", "Month": "الشهر", "Consumption": "الاستهلاك", "Months used": "أشهر الاستخدام",
+    "Brand": "البراند", "Brands": "البراندات", "Year": "السنة", "Month": "الشهر", "Consumption": "الاستهلاك", "Months used": "أشهر الاستخدام",
     "Avg / month": "المتوسط / شهر", "vs year before": "مقارنة بالسنة السابقة", "Share": "النسبة",
     "Total": "الإجمالي", "Max stock": "الحد الأقصى", "Runs out on": "ينفد في",
     "Demand rate from the last (days, 0 = all)": "معدل الطلب من آخر (يوم، 0 = الكل)",
     "Fast if used in at least (of last 12 months)": "سريع إذا استُخدم في (من آخر 12 شهر) على الأقل",
     "and turnover ≥ (×/year)": "ومعدل الدوران ≥ (مرة/سنة)",
     "Receipt": "استلام", "Issue": "صرف", "Transfer In": "تحويل وارد", "Transfer Out": "تحويل صادر",
+    "Find item by code, name or brand  (Ctrl+F)": "ابحث عن صنف بالكود أو الاسم أو البراند  (Ctrl+F)",
+    "Type a code, name or brand": "اكتب كود أو اسم أو براند",
     "Adjustment": "تسوية", "Return": "مرتجع", "latest": "الأحدث",
 }
 

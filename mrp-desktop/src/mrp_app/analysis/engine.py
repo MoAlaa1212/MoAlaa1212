@@ -120,6 +120,26 @@ class Analysis:
         self.recon = reconcile(self.on_hand, self.wms_stock, self.items, s.reconcile)
         self.recon_summary = reconcile_summary(self.recon)
         self.item_profile = self._item_profile()
+        self._label_tables()
+
+    def _label_tables(self) -> None:
+        """Every item list shows the same name and brand as Item 360, master or not."""
+        names = self.item_profile.set_index("item_code")
+        for attr in ("rec_warehouse", "rec_company", "recon", "cons_warehouse", "cons_company", "batches"):
+            df = getattr(self, attr)
+            if df is None or df.empty or "item_code" not in df.columns:
+                continue
+            df = df.copy()
+            desc = df["item_code"].map(names["description"])
+            df["description"] = df["description"].where(df["description"].notna(), desc) if "description" in df else desc
+            brand = df["item_code"].map(names["brand"])
+            df = df.drop(columns=["brand"], errors="ignore")
+            df.insert(df.columns.get_loc("description") + 1, "brand", brand)
+            if list(df.columns).index("description") > 2:  # keep name next to the code
+                cols = [c for c in df.columns if c not in ("description", "brand")]
+                at = cols.index("item_code") + 1 + (1 if "warehouse" in cols[:3] else 0)
+                df = df[cols[:at] + ["description", "brand"] + cols[at:]]
+            setattr(self, attr, df)
 
     def _planning_items(self) -> pd.DataFrame:
         """Item master with the lead time replenishment should plan on."""
@@ -150,6 +170,17 @@ class Analysis:
         for col in ("description", "brand", "category", "uom", "unit_cost", "lead_time_days", "moq"):
             df[col] = master[col].reindex(codes) if col in master else np.nan
         df["in_master"] = codes.isin(master.index)
+        # Every brand the item is stocked or sold under, for search and labels.
+        pairs = pd.concat([f[["item_code", "brand"]] for f in (self.items, self.on_hand, self.wms_stock, self.movements)
+                           if "brand" in f.columns], ignore_index=True) if any(
+            "brand" in f.columns for f in (self.items, self.on_hand, self.wms_stock, self.movements)) else pd.DataFrame()
+        if not pairs.empty:
+            pairs = pairs.dropna()
+            pairs = pairs[pairs["brand"].astype(str).str.strip() != ""]
+            df["brands"] = pairs.groupby("item_code")["brand"].agg(
+                lambda s: ", ".join(s.astype(str).str.strip().value_counts().index)).reindex(codes)
+        else:
+            df["brands"] = None
         # Name, brand and unit from the stock, WMS or movement files when the master lacks them.
         for col in ("description", "brand", "uom"):
             for src in (self.on_hand, self.wms_stock, self.movements):
@@ -249,7 +280,7 @@ class Analysis:
         df["wms_gap_qty"] = gaps.groupby("item_code")["difference"].sum().reindex(codes).fillna(0.0) if not gaps.empty else 0.0
 
         order = [
-            "description", "brand", "category", "in_master", "movement_class", "abc", "xyz", "reorder_status",
+            "description", "brand", "brands", "category", "in_master", "movement_class", "abc", "xyz", "reorder_status",
             "on_hand", "on_order", "stock_value", "avg_daily", "forecast_next_month", "forecast_next_3_months",
             "trend_pct_month", "forecast_method", "forecast_accuracy", "days_of_cover", "turnover",
             "lead_time_days", "lead_time_source", "measured_lead_days", "p90_lead_days", "on_time_pct",
